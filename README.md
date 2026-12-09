@@ -1,5 +1,9 @@
 # Bookmark Tagger
 
+> 📖 **專案說明頁（含介面截圖與使用教學）**：https://claude.ai/artifact/18SubzXYSUBfFbkJSwWEj9
+> 說明頁原始檔在 [docs/showcase/](docs/showcase/)。
+
+
 把 Google / Chrome 書籤匯入一張大表格，用「注入式」JSON 標籤定義 + 本地 LLM 自動分類，
 再用向量化 + PCA + 分群把書籤整理成少量資料夾。Python (Flask) + SQLite，介面簡單、功能到位。
 
