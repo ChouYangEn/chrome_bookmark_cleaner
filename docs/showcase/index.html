@@ -1,335 +1,407 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-<meta charset="UTF-8">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bookmark Tagger 書籤整理器</title>
-<meta name="claude:search" content="Bookmark Tagger 書籤整理器的專案說明頁：把 Chrome／Firefox 書籤匯入一張大表格，用 JSON 定義標籤欄位，交給本機 LLM 或 JSON 規則自動分類，再用 PCA 分群整理成乾淨的資料夾並匯出回瀏覽器。頁面是左側目錄、右側長頁的使用手冊風格，每個功能附真實介面截圖與編號說明。別名：書籤分類工具、bookmark organizer、使用手冊、交接文件。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
-/* VOICE: a calm product manual, written for the next person who picks this tool up
-   IDEA: a library card-catalogue drawer: messy bookmarks go in, labelled cards and clean folders come out
-   PICTURE: the real app screenshots in window frames, numbered markers keyed to legends; a pipeline strip on top
-   COLOUR and TYPE: the app's own indigo on clean paper, amber for rules, green for manual; Noto Serif TC titles, Noto Sans TC text
-   LAYOUT: sticky left index + one reading column; hero = pipeline + main table shot; each feature = shot then legend; stacks on phones */
 :root{
-  --paper:#f6f7fb; --paper-2:#eceef6; --card:#ffffff; --ink:#151827; --ink-soft:#5b6178; --rule:#d5d9e6;
-  --accent:#4f46e5; --accent-ink:#ffffff; --rule-c:#b45309; --ai:#2563eb; --man:#15803d; --warn:#b91c1c;
-  --display:'Noto Serif TC','Noto Serif CJK TC',serif; --body:'Noto Sans TC','PingFang TC','Microsoft JhengHei',sans-serif; --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
-  color-scheme:light;
+  --bg:#f7f7fb;--bg2:#eef0f8;--card:#ffffff;--ink:#16172b;--soft:#5b5e78;--line:#e2e4ef;
+  --acc:#4f46e5;--acc2:#7c3aed;--acc-soft:#eef0ff;--ai:#2563eb;--rule:#c26a00;--man:#047857;
+  --display:"LXGW WenKai TC","Noto Sans TC",serif;--body:"Noto Sans TC",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;
+  --shadow:0 1px 2px rgba(20,20,60,.05),0 8px 28px rgba(20,20,60,.07);
 }
-@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --paper:#11131c; --paper-2:#1a1d29; --card:#171a25; --ink:#e7e9f3; --ink-soft:#9aa0b8; --rule:#2c3042; --accent:#8b85ff; --accent-ink:#14123a; --rule-c:#f0a54a; --ai:#7aa7ff; --man:#5fcf8a; --warn:#ff8a80; color-scheme:dark; } }
-:root[data-theme="dark"]{ --paper:#11131c; --paper-2:#1a1d29; --card:#171a25; --ink:#e7e9f3; --ink-soft:#9aa0b8; --rule:#2c3042; --accent:#8b85ff; --accent-ink:#14123a; --rule-c:#f0a54a; --ai:#7aa7ff; --man:#5fcf8a; --warn:#ff8a80; color-scheme:dark; }
-*{box-sizing:border-box;min-width:0}
-html,body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.7;overflow-x:clip}
-html{scroll-padding-top:16px}
-a{color:var(--accent)}
-img{max-width:100%;height:auto;display:block}
-.wrap{display:grid;grid-template-columns:210px minmax(0,1fr);gap:40px;max-width:1220px;margin:0 auto;padding:32px 20px 80px}
-nav.toc{position:sticky;top:24px;align-self:start;font-size:13.5px}
-nav.toc .brand{font-family:var(--display);font-weight:900;font-size:21px;color:var(--accent);line-height:1.2}
-nav.toc .sub{color:var(--ink-soft);font-size:12.5px;margin:4px 0 16px}
-nav.toc ol{list-style:none;margin:0;padding:0;border-left:2px solid var(--rule)}
-nav.toc li a{display:block;padding:4px 12px;color:var(--ink-soft);text-decoration:none;border-left:2px solid transparent;margin-left:-2px}
-nav.toc li a:hover,nav.toc li a:focus-visible{color:var(--accent);border-left-color:var(--accent);outline:none}
-nav.toc li.grp{padding:12px 12px 2px;font-size:12px;color:var(--ink-soft);font-weight:700}
-h1{font-family:var(--display);font-weight:900;font-size:clamp(30px,4vw,44px);line-height:1.12;margin:0 0 10px;text-wrap:balance}
-h2{font-family:var(--display);font-weight:700;font-size:26px;line-height:1.25;margin:64px 0 12px;padding-top:18px;border-top:1px solid var(--rule);text-wrap:balance}
-h3{font-size:17px;margin:26px 0 8px}
-p{margin:8px 0;max-width:72ch}
-.lede{font-size:18px;color:var(--ink-soft);max-width:64ch}
-code{font-family:var(--mono);font-size:.88em;background:var(--paper-2);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
-pre{background:var(--paper-2);border:1px solid var(--rule);border-radius:8px;padding:14px 16px;overflow-x:auto;font-family:var(--mono);font-size:13px;line-height:1.6;margin:10px 0;position:relative}
-pre code{background:none;padding:0}
-.k{color:var(--ai);font-weight:600}.s{color:var(--rule-c)}.cm{color:var(--ink-soft)}
-.copy{position:absolute;top:8px;right:8px;font:600 12px var(--body);border:1px solid var(--rule);background:var(--card);color:var(--ink-soft);border-radius:6px;padding:4px 10px;cursor:pointer;min-height:30px}
-.copy:hover{color:var(--accent);border-color:var(--accent)}
-.scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px}
-th,td{border-bottom:1px solid var(--rule);padding:8px 10px;text-align:left;vertical-align:top}
-th{color:var(--ink-soft);font-size:13px}
-.note{border-left:3px solid var(--accent);padding:6px 14px;margin:14px 0;color:var(--ink-soft);background:var(--paper-2);border-radius:0 8px 8px 0;max-width:74ch}
-.btns{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 6px}
-.btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;font-weight:700;text-decoration:none;border:1px solid var(--rule);background:var(--card);color:var(--ink)}
-.btn.p{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1020;--bg2:#161830;--card:#1a1c33;--ink:#ecedf7;--soft:#a3a6c4;--line:#2b2e4d;
+  --acc:#8b85ff;--acc2:#b48cff;--acc-soft:#23244a;--ai:#60a5fa;--rule:#f59e0b;--man:#34d399;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.35);
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 var(--body);overflow-x:clip}
+a{color:var(--acc)}
+code{font-family:var(--mono);font-size:.88em;background:var(--bg2);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+svg.i{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-/* pipeline strip */
-.pipe{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;margin:22px 0 18px;border:1px solid var(--rule);border-radius:14px;overflow:hidden;background:var(--card)}
-.pipe div{padding:14px 14px 12px;position:relative;border-right:1px solid var(--rule)}
-.pipe div:last-child{border-right:0}
-.pipe div:not(:last-child)::after{content:"";position:absolute;right:-7px;top:50%;width:12px;height:12px;background:var(--card);border-top:1px solid var(--rule);border-right:1px solid var(--rule);transform:translateY(-50%) rotate(45deg);z-index:1}
-.pipe b{display:block;font-size:15px}
-.pipe small{display:block;color:var(--ink-soft);font-size:13px;line-height:1.45;margin-top:2px}
-.pipe i{font-style:normal;font:700 12px var(--mono);color:var(--accent)}
+header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header.top .wrap{display:flex;align-items:center;gap:14px;height:62px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;color:var(--ink);text-decoration:none}
+.logo .mark{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#4f46e5,#7c3aed);display:grid;place-items:center}
+.logo .mark svg{width:18px;height:18px;stroke:#fff}
+.pill{font:600 12px var(--mono);padding:3px 10px;border-radius:99px;background:var(--acc-soft);color:var(--acc);white-space:nowrap}
+header.top nav{margin-left:auto;display:flex;gap:4px;align-items:center}
+header.top nav a{color:var(--soft);text-decoration:none;font-size:14px;padding:8px 10px;border-radius:8px}
+header.top nav a:hover{color:var(--ink);background:var(--bg2)}
+header.top nav a.gh{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);color:var(--ink);margin-left:6px}
+@media (max-width:820px){header.top nav a.sec{display:none}}
+@media (max-width:420px){.pill{display:none}}
 
-/* screenshot frame + markers */
-figure.shot{margin:14px 0 6px}
-.frame{border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05),0 14px 32px -20px rgba(20,24,60,.45)}
-.frame .bar{display:flex;align-items:center;gap:6px;padding:7px 12px;background:var(--paper-2);border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink-soft)}
-.frame .bar i{width:9px;height:9px;border-radius:50%;background:var(--rule)}
-.frame .bar span{margin-left:8px;font-family:var(--mono)}
-.pic{position:relative}
-.pic button{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
-.mk{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font:700 13px/24px var(--body);text-align:center;box-shadow:0 0 0 3px rgba(255,255,255,.92),0 2px 6px rgba(0,0,0,.35);pointer-events:none}
-figcaption{font-size:14px;color:var(--ink-soft);margin-top:8px}
-ol.legend{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;max-width:74ch}
-ol.legend li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px}
-ol.legend b.n{width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:12.5px;display:flex;align-items:center;justify-content:center;margin-top:3px}
-.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
+.hero{padding:72px 0 40px}
+.hero .wrap.split{display:grid;grid-template-columns:1.02fr 1fr;gap:48px;align-items:center}
+@media (max-width:920px){.hero .wrap.split{grid-template-columns:1fr}}
+.eyebrow{font:600 13px var(--mono);letter-spacing:.08em;color:var(--acc);text-transform:uppercase;margin:0 0 12px}
+h1{font-family:var(--display);font-weight:700;font-size:clamp(34px,4.6vw,54px);line-height:1.12;margin:0 0 18px;text-wrap:balance}
+h1 em{font-style:normal;background:linear-gradient(120deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:18px;color:var(--soft);max-width:34em;margin:0 0 26px}
+.cta{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 20px;border-radius:12px;font-weight:700;font-size:15px;text-decoration:none;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.btn:hover{border-color:var(--acc)}
+.btn.primary{background:#4f46e5;border-color:#4f46e5;color:#fff}
+.btn.primary:hover{filter:brightness(1.1)}
 
-/* precedence ladder */
-.ladder{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
-.ladder div{border:1px solid var(--rule);border-radius:12px;padding:12px;background:var(--card);border-top:4px solid var(--c)}
-.ladder b{display:block;font-size:15.5px}
-.ladder small{color:var(--ink-soft);font-size:13px;line-height:1.45;display:block}
-.chip{display:inline-block;font-size:12.5px;border-radius:999px;padding:0 9px;border:1px solid var(--rule);background:var(--paper-2);white-space:nowrap}
+.demo{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:18px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;align-items:center}
+@media (max-width:560px){.demo{grid-template-columns:minmax(0,1fr)}.demo .arrow{transform:rotate(90deg);justify-self:center}}
+.demo h4{margin:0 0 8px;font-size:12px;font-family:var(--mono);color:var(--soft);font-weight:600;letter-spacing:.04em}
+.messy,.clean{margin:0;padding:0}
+.messy li{list-style:none;font-size:13px;line-height:1.35;padding:6px 8px;border-radius:8px;margin:0 0 5px;background:var(--bg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.messy li:nth-child(2){margin-left:10px}.messy li:nth-child(5){margin-left:14px}
+.messy li small{color:var(--soft)}
+.arrow{color:var(--acc);display:grid;place-items:center}
+.arrow svg{width:30px;height:30px}
+.fold{list-style:none;border:1px solid var(--line);border-radius:10px;padding:7px 9px;margin-bottom:7px;background:var(--bg)}
+.fold b{display:flex;align-items:center;gap:6px;font-size:13px;line-height:1.35}
+.fold b svg{width:15px;height:15px;color:var(--acc)}
+.tg{display:inline-block;font-size:11px;padding:0 6px;border-radius:5px;margin:4px 3px 0 0;border:1px solid}
+.tg.ai{color:var(--ai);border-color:color-mix(in srgb,var(--ai) 40%,transparent)}
+.tg.rl{color:var(--rule);border-color:color-mix(in srgb,var(--rule) 40%,transparent)}
+.tg.mn{color:var(--man);border-color:color-mix(in srgb,var(--man) 40%,transparent)}
+
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:34px 0 0}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:5px 12px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--soft)}
+.chip b{color:var(--ink);font-weight:600}
+
+section{padding:72px 0;scroll-margin-top:62px}
+section.alt{background:var(--bg2)}
+.head{text-align:center;max-width:720px;margin:0 auto 40px}
+.head h2{font-family:var(--display);font-weight:700;font-size:clamp(28px,3.6vw,40px);line-height:1.2;margin:0 0 10px;text-wrap:balance}
+.head .sub{color:var(--soft);margin:0;font-size:16.5px}
+
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;counter-reset:s}
+@media (max-width:900px){.flow{grid-template-columns:1fr 1fr}}
+@media (max-width:520px){.flow{grid-template-columns:1fr}}
+.flow div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.flow div::before{counter-increment:s;content:counter(s);font:700 12px var(--mono);color:#fff;background:#4f46e5;width:24px;height:24px;border-radius:99px;display:grid;place-items:center;margin-bottom:10px}
+.flow b{display:block;font-size:16px}
+.flow span{display:block;font-size:13.5px;color:var(--soft);line-height:1.55;margin-top:4px}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:6px}
+.card .ic{width:40px;height:40px;border-radius:11px;background:var(--acc-soft);color:var(--acc);display:grid;place-items:center;margin-bottom:6px}
+.card .tag{font:600 11.5px var(--mono);color:var(--soft);letter-spacing:.04em}
+.card b{font-size:17px}
+.card span{font-size:14px;color:var(--soft);line-height:1.6}
+.card .ex{font-size:12.5px;font-family:var(--mono);background:var(--bg2);border-radius:7px;padding:6px 8px;color:var(--ink);margin-top:auto}
+
+.tabs{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:12px}
+.tabs button{font:500 14px var(--body);border:1px solid var(--line);background:var(--card);color:var(--soft);border-radius:99px;padding:7px 15px;cursor:pointer;min-height:38px}
+.tabs button[aria-selected=true]{background:#4f46e5;border-color:#4f46e5;color:#fff}
+.tone{display:flex;justify-content:center;gap:4px;margin-bottom:20px;font-size:13px;color:var(--soft);align-items:center;flex-wrap:wrap}
+.tone button{font:500 13px var(--body);border:0;background:none;color:var(--soft);padding:5px 10px;border-radius:7px;cursor:pointer;min-height:32px}
+.tone button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
+figure.window{margin:0 auto;max-width:1060px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+figure.window .bar{display:flex;align-items:center;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--bg2)}
+figure.window .bar i{width:11px;height:11px;border-radius:99px;background:#f87171;display:block}
+figure.window .bar i:nth-child(2){background:#fbbf24}figure.window .bar i:nth-child(3){background:#34d399}
+figure.window .bar span{margin-left:10px;font:12px var(--mono);color:var(--soft);background:var(--card);border-radius:6px;padding:2px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shot-btn{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
+.shot-btn img{display:block;width:100%;height:auto}
+p.caption{max-width:860px;margin:16px auto 0;text-align:center;color:var(--soft);font-size:15px}
+p.caption b{color:var(--ink)}
+.note{text-align:center;font-size:13px;color:var(--soft);margin:8px 0 0}
+
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+@media (max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+.ladder{display:flex;flex-direction:column;gap:8px}
+.ladder>div{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.ladder .n{font:700 13px var(--mono);width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none;color:#fff}
+.ladder b{display:block}.ladder span{font-size:13.5px;color:var(--soft)}
+pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow-x:auto;font:13px/1.65 var(--mono);margin:0;position:relative}
+pre .k{color:var(--acc)}pre .s{color:var(--rule)}pre .c{color:var(--soft)}
+.copy{position:absolute;top:8px;right:8px;font:600 12px var(--body);border:1px solid var(--line);background:var(--bg2);color:var(--soft);border-radius:7px;padding:4px 10px;cursor:pointer;min-height:30px}
+
+.steps{display:grid;gap:18px;max-width:820px;margin:0 auto;counter-reset:st}
+.step{display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px}
+.step::before{counter-increment:st;content:counter(st);font:700 15px var(--mono);width:36px;height:36px;border-radius:10px;background:var(--acc-soft);color:var(--acc);display:grid;place-items:center}
+.step b{display:block;margin:5px 0 6px}
+.step p{margin:0 0 8px;color:var(--soft);font-size:14.5px}
+
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14.5px;background:var(--card)}
+th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--soft);background:var(--bg2)}
+tr:last-child td{border-bottom:0}
+td code{white-space:nowrap}
+
+.status{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media (max-width:860px){.status{grid-template-columns:minmax(0,1fr)}}
+.status .card h3{margin:0 0 4px;font-size:16px}
+.status ul{margin:4px 0 0;padding-left:18px;font-size:14px;color:var(--soft)}
+.status li{margin:3px 0}
+
+.promo{border-radius:22px;padding:44px;background:linear-gradient(130deg,#4338ca,#6d28d9 60%,#9333ea);color:#fff;display:flex;flex-wrap:wrap;gap:24px;align-items:center;justify-content:space-between}
+@media (max-width:560px){.promo{padding:28px}}
+.promo h2{font-family:var(--display);font-size:clamp(24px,3vw,34px);margin:0 0 6px;line-height:1.25}
+.promo p{margin:0;opacity:.92}
+.promo code{background:rgba(255,255,255,.18);color:#fff}
+.promo .btn{background:#fff;color:#3730a3;border-color:#fff}
+.promo .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.65)}
+footer{padding:36px 24px 48px;color:var(--soft);font-size:13.5px;text-align:center}
 
 dialog.lb{border:0;padding:0;background:transparent;max-width:96vw;max-height:94vh}
-dialog.lb::backdrop{background:rgba(8,10,20,.86)}
-dialog.lb img{max-width:96vw;max-height:88vh;width:auto;border-radius:8px;cursor:zoom-out}
-dialog.lb p{color:#eee;font-size:14px;text-align:center;margin:8px auto 0}
-footer{margin-top:64px;padding-top:14px;border-top:1px solid var(--rule);color:var(--ink-soft);font-size:13px}
-@media (max-width:980px){ .two{grid-template-columns:minmax(0,1fr)} .ladder{grid-template-columns:repeat(2,minmax(0,1fr))} .pipe{grid-template-columns:repeat(2,minmax(0,1fr))} .pipe div{border-bottom:1px solid var(--rule)} .pipe div::after{display:none} }
-@media (max-width:820px){ .wrap{grid-template-columns:minmax(0,1fr);gap:18px} nav.toc{position:static} nav.toc ol{display:flex;flex-wrap:wrap;border-left:none;gap:4px} nav.toc li.grp{display:none} nav.toc li a{border:1px solid var(--rule);border-radius:999px;padding:3px 10px;margin:0} }
-@media (max-width:600px){ .pipe,.ladder{grid-template-columns:minmax(0,1fr)} .mk{width:20px;height:20px;font-size:11px;line-height:20px} table{font-size:13px} }
-@media (prefers-reduced-motion: no-preference){ html{scroll-behavior:smooth} }
+dialog.lb::backdrop{background:rgba(8,8,20,.82)}
+dialog.lb img{display:block;max-width:96vw;max-height:90vh;border-radius:10px}
+dialog.lb button{position:fixed;top:14px;right:18px;font:600 15px var(--body);background:#fff;color:#111;border:0;border-radius:99px;padding:8px 16px;cursor:pointer;min-height:40px}
 </style>
 </head>
 <body>
-<div class="wrap">
-<nav class="toc" aria-label="目錄">
-  <div class="brand">Bookmark Tagger</div>
-  <div class="sub">書籤整理器 · Python / Flask</div>
-  <ol>
-    <li><a href="#top">它做什麼</a></li>
-    <li><a href="#install">安裝與啟動</a></li>
-    <li class="grp">整理流程</li>
-    <li><a href="#import">1 匯入書籤</a></li>
-    <li><a href="#table">2 大表格</a></li>
-    <li><a href="#schema">3 標籤定義</a></li>
-    <li><a href="#rules">4 規則與鎖定</a></li>
-    <li><a href="#llm">5 LLM 設定</a></li>
-    <li><a href="#clusters">6 分群顯示</a></li>
-    <li><a href="#export">7 匯出 / 回匯</a></li>
-    <li><a href="#history">8 變更紀錄</a></li>
-    <li class="grp">交接</li>
-    <li><a href="#arch">架構與檔案</a></li>
-    <li><a href="#next">下一步</a></li>
-  </ol>
-</nav>
-<main>
-<section id="top">
-  <h1>把一團亂的書籤，整理成乾淨的資料夾</h1>
-  <p class="lede">Bookmark Tagger 把 Chrome／Firefox 的書籤全部匯進一張大表格，依你用 JSON 定義的分類欄位，交給本機 LLM 或你寫的規則自動上標籤，再把相似的書籤分群成少量資料夾，最後匯出回瀏覽器。介面簡單，所有分類都是「資料注入」：改 JSON 就改分類。</p>
-  <div class="btns">
-    <a class="btn p" href="https://github.com/ChouYangEn/chrome_bookmark_cleaner">GitHub 原始碼</a>
-    <a class="btn" href="#install">三分鐘裝起來</a>
-  </div>
-  <div class="pipe" role="list">
-    <div role="listitem"><i>01</i><b>匯入</b><small>書籤 HTML 或 Chrome 的 Bookmarks 檔</small></div>
-    <div role="listitem"><i>02</i><b>定義欄位</b><small>JSON：問句、分類、判斷準則</small></div>
-    <div role="listitem"><i>03</i><b>上標籤</b><small>規則先比對，沒命中交給本機 AI</small></div>
-    <div role="listitem"><i>04</i><b>分群</b><small>向量化 → PCA → 自動命名資料夾</small></div>
-    <div role="listitem"><i>05</i><b>匯出</b><small>Chrome／Firefox 書籤檔、CSV、Excel</small></div>
-  </div>
-  <figure class="shot">
-    <div class="frame"><div class="bar"><i></i><i></i><i></i><span>127.0.0.1:5000 · 書籤表格</span></div>
-      <div class="pic"><button type="button" data-cap="書籤表格：固定欄＋由標籤定義產生的欄位"><img src="img/table.jpg" alt="書籤表格畫面" width="1600" height="1000"></button></div></div>
-    <figcaption>主畫面：每一列是一筆書籤，右側每一欄都來自你的標籤定義（截圖為示範資料）。</figcaption>
-  </figure>
-</section>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/></symbol>
+  <symbol id="i-rule" viewBox="0 0 24 24"><path d="M4 6h10M4 12h16M4 18h7"/><path d="M17 4l3 3-3 3"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-cluster" viewBox="0 0 24 24"><circle cx="7" cy="8" r="3"/><circle cx="17" cy="7" r="2.5"/><circle cx="12" cy="17" r="3.5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24"><path d="M9 19c-4 1.5-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
 
-<section id="install">
-  <h2>安裝與啟動</h2>
-  <p>需要 <b>Python 3.10 以上</b>（建議 3.12；3.4 這類舊版會在安裝 numpy 時失敗）。AI 分類用本機的 LM Studio 或 Ollama，也可以接 LLMOP 閘道。</p>
-<pre><button class="copy" type="button">複製</button><code>git clone https://github.com/ChouYangEn/chrome_bookmark_cleaner.git
-cd chrome_bookmark_cleaner
-py -3.12 -m venv .venv
-.venv\Scripts\activate
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python run.py          <span class="cm"># 打開 http://127.0.0.1:5000</span></code></pre>
-  <p class="note">第一次用：到「LLM 設定」新增一個 LM Studio 來源，把埠號改成 LM Studio 畫面上顯示的，選好模型、按「測試連線」再儲存。之後到「匯入」上傳書籤即可開始。</p>
-</section>
+<header class="top"><div class="wrap">
+  <a class="logo" href="#top"><span class="mark"><svg class="i"><use href="#i-book"/></svg></span>Bookmark Tagger</a>
+  <span class="pill">第 1 階段完成</span>
+  <nav>
+    <a class="sec" href="#what">功能</a>
+    <a class="sec" href="#screens">畫面</a>
+    <a class="sec" href="#rules">規則</a>
+    <a class="sec" href="#install">安裝</a>
+    <a class="gh" href="https://github.com/ChouYangEn/chrome_bookmark_cleaner" target="_blank" rel="noopener"><svg class="i"><use href="#i-gh"/></svg>GitHub</a>
+  </nav>
+</div></header>
 
-<section id="import">
-  <h2>1 匯入書籤</h2>
-  <div class="two">
-    <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/import</span></div>
-      <div class="pic"><button type="button" data-cap="匯入頁"><img src="img/import.jpg" alt="匯入頁" width="1600" height="1000" loading="lazy"></button></div></div></figure>
+<main id="top">
+<div class="hero">
+ <div class="wrap split">
+  <div>
+    <p class="eyebrow">Bookmark Tagger · 書籤整理器</p>
+    <h1>書籤一團亂？<br><em>丟進來，整理好再帶走</em></h1>
+    <p class="lede">把 Chrome / Google 書籤匯入成一張大表格，用你自己定義的問句當欄位，讓規則和本機 AI 幫每一筆上標籤，再自動分群成乾淨的資料夾，一鍵匯回 Chrome 或 Firefox。全部在你自己的電腦上跑。</p>
+    <div class="cta">
+      <a class="btn primary" href="#screens"><svg class="i"><use href="#i-eye"/></svg>看畫面</a>
+      <a class="btn" href="#install"><svg class="i"><use href="#i-in"/></svg>怎麼裝</a>
+      <a class="btn" href="https://github.com/ChouYangEn/chrome_bookmark_cleaner" target="_blank" rel="noopener"><svg class="i"><use href="#i-gh"/></svg>GitHub</a>
+    </div>
+  </div>
+  <div class="demo" role="img" aria-label="示意圖：雜亂的書籤經過整理，變成分好類、帶標籤的資料夾">
     <div>
-      <p>支援兩種來源，可一次上傳多個檔：</p>
-      <ul>
-        <li><b>瀏覽器匯出的書籤 HTML</b>：Chrome「書籤管理員 → ⋮ → 匯出書籤」，Firefox 也是同一種格式。</li>
-        <li><b>Chrome 設定檔的 <code>Bookmarks</code> JSON</b>。</li>
+      <h4>匯入前 · 其他書籤</h4>
+      <ul class="messy">
+        <li>docs.python.org <small>· 未分類</small></li>
+        <li>Figma <small>· 新資料夾 (3)</small></li>
+        <li>Let's build GPT… <small>· 稍後</small></li>
+        <li>github.com/sveltejs <small>· 雜</small></li>
+        <li>Netflix <small>· 書籤列</small></li>
+        <li>140.112.180.152 <small>· ???</small></li>
       </ul>
-      <p>固定欄只有四個：網址、名稱、資料夾路徑、帳號（你填的來源標籤），有時間就一起存。同一個網址加帳號不會重複匯入。</p>
     </div>
-  </div>
-</section>
-
-<section id="table">
-  <h2>2 大表格</h2>
-  <figure class="shot">
-    <div class="frame"><div class="bar"><i></i><i></i><i></i><span>/ · 勾選列動作</span></div>
-      <div class="pic"><button type="button" data-cap="勾選列動作選單"><img src="img/table-menu.jpg" alt="表格與勾選列動作選單" width="1600" height="1000" loading="lazy"></button>
-        <span class="mk" style="left:8.3%;top:33.6%">1</span><span class="mk" style="left:28.2%;top:33.6%">2</span><span class="mk" style="left:55.5%;top:39%">3</span><span class="mk" style="left:79.5%;top:50.6%">4</span><span class="mk" style="left:6.6%;top:50.6%">5</span></div></div>
-  </figure>
-  <ol class="legend">
-    <li><b class="n">1</b><span><b>AI 分類全部空白欄位</b>：背景執行，有進度條；也可以只對勾選的列執行。</span></li>
-    <li><b class="n">2</b><span><b>勾選列動作</b>：用 AI 重算並鎖定（覆蓋規則）、只套用規則、依預設流程重算、解除鎖定。</span></li>
-    <li><b class="n">3</b><span>來源標示：<span class="chip" style="color:var(--rule-c)">規則</span> <span class="chip" style="color:var(--ai)">AI</span> <span class="chip" style="color:var(--man)">✎ 手動</span> <span class="chip">🔒 已鎖定</span>，滑鼠停留看規則編號與信心值。</span></li>
-    <li><b class="n">4</b><span>每一格都是下拉選單，直接改就是手動標記並自動鎖定；欄頭有「重新執行此欄」「套用規則」「補齊空白」。</span></li>
-    <li><b class="n">5</b><span>每一列的「歷史」連到這筆書籤的所有變更。上方可依文字、帳號、資料夾、各欄分類與來源篩選。</span></li>
-  </ol>
-</section>
-
-<section id="schema">
-  <h2>3 標籤定義：JSON 就是欄位的容器</h2>
-  <p>表格右側有哪些欄、每欄有哪些分類、用什麼標準判斷，全寫在 <code>data/schema.json</code>。左邊是 JSON（以它為準），右邊是同步的表單。</p>
-<pre><button class="copy" type="button">複製</button><code>{ <span class="k">"key"</span>: "topic",
-  <span class="k">"question"</span>: "這個書籤的主題領域是什麼？",
-  <span class="k">"description"</span>: "依網頁主要內容判斷所屬領域",
-  <span class="k">"multi"</span>: false, <span class="k">"weight"</span>: 1.0,
-  <span class="k">"categories"</span>: [
-    { "name": "程式開發", "criteria": "程式語言、框架、API 文件、GitHub 專案" },
-    { "name": "設計",     "criteria": "UI/UX、字型、配色、素材" } ] }</code></pre>
-  <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/schema</span></div>
-    <div class="pic"><button type="button" data-cap="標籤定義頁：JSON 編輯與表單編輯"><img src="img/schema.jpg" alt="標籤定義頁" width="1600" height="1164" loading="lazy"></button></div></div></figure>
-  <p><b>改了定義會先問你。</b>儲存時系統比對新舊兩版，逐項用確認視窗詢問：分類改名要不要把舊標籤全部換掉、刪掉的分類要不要清除、判斷準則改了要不要重跑 AI。</p>
-</section>
-
-<section id="rules">
-  <h2>4 規則與鎖定：你的決定最大</h2>
-  <p>每一欄可以寫自己的 JSON 規則（if-runner）：符合條件就直接填值，不用呼叫 AI，即時而且每次結果一樣。存檔前按「測試規則」先看會命中哪些書籤。</p>
-<pre><button class="copy" type="button">複製</button><code>{ <span class="k">"id"</span>: "lab-ip",
-  <span class="k">"when"</span>: { "field": "url", "op": "contains", "value": "140.112.180.152" },
-  <span class="k">"then"</span>: { "set": "實驗室內網" } }
-
-{ <span class="k">"id"</span>: "ntu",
-  <span class="k">"when"</span>: { "any": [
-      { "field": "host", "op": "ip_in",     "value": ["140.112.0.0/16"] },
-      { "field": "host", "op": "domain_is", "value": "ntu.edu.tw" } ] },
-  <span class="k">"then"</span>: { "set": "學校" } }</code></pre>
-  <p>運算子包含 <code>contains</code>、<code>regex</code>、<code>domain_is</code>、<code>ip_in</code>（IP 網段，不查 DNS）、<code>folder_under</code>、引用其他欄位的 <code>col:topic</code>，可用 all／any／not 組合。完整語法在 repo 的 <code>docs/RULES.md</code>。</p>
-  <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/schema · 欄位規則</span></div>
-    <div class="pic"><button type="button" data-cap="每一欄的規則卡片"><img src="img/rules.jpg" alt="規則卡片" width="1600" height="596" loading="lazy"></button></div></div></figure>
-  <h3>每一格的值由誰決定</h3>
-  <div class="ladder">
-    <div style="--c:var(--man)"><b>🔒 鎖定的格子</b><small>你手動改的，或你指定「用 AI 重算並鎖定」的。之後怎麼重跑都不動。</small></div>
-    <div style="--c:var(--rule-c)"><b>規則</b><small>符合條件就填；規則不再符合時自動清掉，交給下一層。</small></div>
-    <div style="--c:var(--ai)"><b>AI</b><small>依問句與判斷準則，由本機 LLM 判斷並附信心值。</small></div>
-    <div style="--c:var(--ink-soft)"><b>預設值</b><small>都沒決定時才填。</small></div>
-  </div>
-</section>
-
-<section id="llm">
-  <h2>5 LLM 設定</h2>
-  <div class="two">
-    <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/settings</span></div>
-      <div class="pic"><button type="button" data-cap="LLM 設定頁"><img src="img/settings.jpg" alt="LLM 設定頁" width="1600" height="809" loading="lazy"></button></div></div></figure>
+    <div class="arrow"><svg class="i"><use href="#i-arrow"/></svg></div>
     <div>
-      <p>模型全部在網頁上設定，存檔立即生效，可以有好幾個來源並排順序：</p>
-      <ul>
-        <li><b>本機 LM Studio／Ollama</b>：網址與埠號自己填，從伺服器載入模型清單直接選，Q6／Q8 量化一鍵切換。</li>
-        <li><b>LLMOP 設定檔</b>（建議）：專案裡只存設定檔名稱，key 留在 llmop 自己的使用者資料夾。</li>
-        <li><b>LLMOP 閘道（明文 HTTP）</b>：網址加 key，key 只存在本機、不進 git。</li>
+      <h4>整理後 · 自動分群</h4>
+      <ul class="clean">
+        <li class="fold"><b><svg class="i"><use href="#i-folder"/></svg>程式開發 · 參考資料</b><span class="tg ai">AI 程式碼庫</span><span class="tg mn">✎ 文件</span></li>
+        <li class="fold"><b><svg class="i"><use href="#i-folder"/></svg>AI / 機器學習 · 稍後閱讀</b><span class="tg ai">AI 影片 / 課程</span></li>
+        <li class="fold"><b><svg class="i"><use href="#i-folder"/></svg>實驗室內網</b><span class="tg rl">規則 lab-ip</span></li>
       </ul>
-      <p>「測試連線」照 LLMOP 整合指南分五步檢查，會說出是哪一步沒過。失敗時工作會停下來給你「重試」或「改用備援來源重跑」，不會默默換來源。</p>
     </div>
   </div>
-</section>
-
-<section id="clusters">
-  <h2>6 分群顯示：相似的放同一個資料夾</h2>
-  <figure class="shot">
-    <div class="frame"><div class="bar"><i></i><i></i><i></i><span>/clusters</span></div>
-      <div class="pic"><button type="button" data-cap="分群顯示頁"><img src="img/clusters.jpg" alt="分群顯示頁" width="1600" height="1259" loading="lazy"></button>
-        <span class="mk" style="left:12%;top:18.2%">1</span><span class="mk" style="left:57%;top:38.9%">2</span><span class="mk" style="left:81.4%;top:50.8%">3</span><span class="mk" style="left:3%;top:66.8%">4</span><span class="mk" style="left:45%;top:76%">5</span><span class="mk" style="left:24.2%;top:92.3%">6</span></div></div>
-  </figure>
-  <ol class="legend">
-    <li><b class="n">1</b><span>群數留空就自動決定（輪廓係數挑最好的 k）；可調每個欄位的權重、加入原始資料夾或 embedding。</span></li>
-    <li><b class="n">2</b><span>書籤數、群數、輪廓係數、PCA 解釋變異一眼看完。</span></li>
-    <li><b class="n">3</b><span><b>匯出勾選的群組為書籤檔</b>：Chrome、Firefox 都能直接匯入；可自訂外層資料夾名稱。</span></li>
-    <li><b class="n">4</b><span>左側資料夾清單，名稱由多數標籤自動產生，例如「程式開發 · 參考資料」；大群再分子資料夾。</span></li>
-    <li><b class="n">5</b><span>2D 散佈圖：越像的書籤靠得越近，滑鼠移到點上看標題。</span></li>
-    <li><b class="n">6</b><span>資料夾內容每頁 20 筆，有時間依時間排，沒有時間依名稱字母排。</span></li>
-  </ol>
-</section>
-
-<section id="export">
-  <h2>7 匯出 / 回匯</h2>
-  <div class="two">
-    <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/export</span></div>
-      <div class="pic"><button type="button" data-cap="匯出／回匯頁"><img src="img/export.jpg" alt="匯出回匯頁" width="1600" height="1493" loading="lazy"></button></div></div></figure>
-    <div>
-      <div class="scroll"><table>
-        <thead><tr><th>要做什麼</th><th>用哪個</th></tr></thead>
-        <tbody>
-          <tr><td>在 Excel 整理</td><td>CSV（中文不亂碼）、XLSX（單選欄附下拉選單）</td></tr>
-          <tr><td>依標籤重排書籤樹</td><td>選第 1、2、3 層用哪個欄位 → 書籤 HTML</td></tr>
-          <tr><td>只匯出部分分群</td><td>到分群頁勾選資料夾</td></tr>
-          <tr><td>交給別的 AI 分類</td><td>待分類 JSONL／CSV ＋ 自動產生的提示詞</td></tr>
-          <tr><td>統計歸納</td><td>各分類數量與百分比、兩欄交叉表</td></tr>
-          <tr><td>備份</td><td>完整備份 JSON（標籤定義＋資料）</td></tr>
-        </tbody></table></div>
-      <p><b>回匯</b>：把 Excel 改好或外部 AI 填好的檔案傳回來，先預覽「會更新幾筆、哪些分類名稱不認得、哪些對不上」，確認後才寫入；預設保留你的手動標籤。</p>
-    </div>
+ </div>
+ <div class="wrap">
+  <div class="chips">
+    <span class="chip">匯入 <b>Chrome HTML</b> / <b>Bookmarks JSON</b></span>
+    <span class="chip">匯出 <b>Chrome</b> · <b>Firefox</b></span>
+    <span class="chip">本機模型 <b>LM Studio</b> · <b>Ollama</b></span>
+    <span class="chip">閘道 <b>LLMOP</b></span>
+    <span class="chip"><b>Python</b> · Flask · SQLite</span>
+    <span class="chip">🧪 尚未接過真的本機模型實測</span>
   </div>
-</section>
-
-<section id="history">
-  <h2>8 變更紀錄：看得到改了什麼，挑著還原</h2>
-  <figure class="shot"><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/history</span></div>
-    <div class="pic"><button type="button" data-cap="變更紀錄頁"><img src="img/history.jpg" alt="變更紀錄頁" width="1600" height="815" loading="lazy"></button></div></div></figure>
-  <p>不是 Ctrl+Z 全部復原。每次手動修改、AI 工作、套用規則、標籤改名、回匯、刪除都是一批紀錄；展開看每一格「原本 → 改成 → 目前」，勾選要的再按「還原所選」或「還原整批」。之後又被改過的格子標成衝突、預設略過；還原本身也能再還原。刪掉的書籤與舊版標籤定義都救得回來。</p>
-</section>
-
-<section id="arch">
-  <h2>架構與檔案</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>位置</th><th>內容</th></tr></thead>
-    <tbody>
-      <tr><td><code>run.py</code></td><td>啟動點，會讀 <code>.env</code></td></tr>
-      <tr><td><code>app/blueprints/</code></td><td>各頁面與 API：table、importer、schema、rules、settings、clusters、exporter、history、jobs</td></tr>
-      <tr><td><code>app/services/</code></td><td>匯入解析、標籤讀寫、規則引擎、解析管線、AI 分類、背景工作、分群、匯出回匯、變更紀錄</td></tr>
-      <tr><td><code>app/llm/</code></td><td>LLM 來源：OpenAI 相容（LM Studio／Ollama）、LLMOP 設定檔與閘道、錯誤分類</td></tr>
-      <tr><td><code>data/schema.json</code></td><td>標籤定義（注入的資料）</td></tr>
-      <tr><td><code>data/app.db</code>、<code>data/llm_settings.json</code></td><td>本機資料與設定，不進 git</td></tr>
-      <tr><td><code>docs/</code></td><td>LLM_SETUP、RULES、HISTORY 說明，與這份說明頁的原始檔</td></tr>
-    </tbody></table></div>
-  <p>技術：Python 3.10+、Flask、SQLite、scikit-learn（PCA、分群）、原生 HTML／CSS／JS，不依賴外部 CDN。測試：<code>pytest -q</code>，全部用假的 LLM 跑，不需要模型。</p>
-</section>
-
-<section id="next">
-  <h2>下一步</h2>
-  <ul>
-    <li><b>第 2 階段</b>：每筆書籤可寫自己的「描述」、設定 AI 要讀哪些欄位、自由文字型欄位（例如 AI 摘要）。</li>
-    <li><b>第 3 階段</b>：可攜專案檔（定義＋規則＋資料，不含金鑰），在別台電腦用命令列 <code>python -m app.cli run project.json</code> 無頭執行再帶回合併。</li>
-  </ul>
-  <div class="btns"><a class="btn p" href="https://github.com/ChouYangEn/chrome_bookmark_cleaner">到 GitHub 看原始碼</a></div>
-</section>
-
-<footer>Bookmark Tagger · 截圖為示範資料 · 原始碼 github.com/ChouYangEn/chrome_bookmark_cleaner</footer>
-</main>
+ </div>
 </div>
 
-<dialog class="lb" id="lb"><img id="lbImg" alt=""><p id="lbCap"></p></dialog>
-<script>
+<section id="flow" class="alt"><div class="wrap">
+  <div class="head"><p class="eyebrow">How it works</p><h2>五步，從一團亂到一棵乾淨的資料夾樹</h2><p class="sub">每一步都能回頭改：改欄位、重跑某一欄、還原某幾格，都不用從頭來。</p></div>
+  <div class="flow">
+    <div><b>匯入</b><span>上傳書籤檔，網址、名稱、資料夾、帳號、加入時間自動變成固定欄位。</span></div>
+    <div><b>定義欄位</b><span>在 JSON 裡寫「問句 + 分類 + 判斷標準」，每個問句就是表格的一欄。</span></div>
+    <div><b>上標籤</b><span>規則先跑（快、不花 AI），剩下的交給本機 AI；你手動改的永遠最大。</span></div>
+    <div><b>分群</b><span>標籤轉向量、PCA 降維、自動分群，依最常見的標籤幫資料夾取名。</span></div>
+    <div><b>帶走</b><span>勾選群組匯出書籤檔，或匯出 CSV / Excel / JSON 拿去別處整理。</span></div>
+  </div>
+</div></section>
+
+<section id="what"><div class="wrap">
+  <div class="head"><p class="eyebrow">What it does</p><h2>它能幫你做什麼</h2><p class="sub">七個頁面，各管一件事。介面有淺色和深色兩種，跟著系統切換。</p></div>
+  <div class="grid">
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-in"/></svg></div><span class="tag">匯入</span><b>書籤直接變表格</b><span>Chrome「匯出書籤」的 HTML，或設定檔裡的 Bookmarks JSON 都能吃，有時間資訊就一起存。</span><span class="ex">bookmarks.html → 31 筆</span></div>
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-table"/></svg></div><span class="tag">大表格</span><b>一眼看完、直接改</b><span>標籤欄用下拉選單改；AI 填的標「AI」、規則填的是橘色、手動改的標「✎」。每欄都能單獨重跑。</span><span class="ex">勾選列 → 用 AI 重算並鎖定</span></div>
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-tag"/></svg></div><span class="tag">標籤定義</span><b>欄位全由 JSON 注入</b><span>改分類名稱、刪分類、改判斷標準，儲存時逐項用確認窗問你要不要套用到現有資料。</span><span class="ex">「好貓咪圖片」→「小貓咪圖片」？</span></div>
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-rule"/></svg></div><span class="tag">規則引擎</span><b>if 網址含…就標成…</b><span>contains、正則、網域、IP 網段、資料夾路徑、引用其他欄位，可 and / or / not 組合，儲存前先試跑。</span><span class="ex">ip_in 140.112.0.0/16 → 實驗室內網</span></div>
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-chip"/></svg></div><span class="tag">LLM 設定</span><b>在網頁上接本機模型</b><span>LM Studio、Ollama、LLMOP 設定檔都能設，可排優先順序；Q6 / Q8 一鍵切換；五步連線測試告訴你哪裡壞。</span><span class="ex">🧪 尚未接真機實測</span></div>
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-cluster"/></svg></div><span class="tag">分群顯示</span><b>相似的自動放一起</b><span>PCA 降維加分群，群數自動決定；大群再分子資料夾；每頁 20 筆，按時間或字母排；附 2D 散佈圖。</span><span class="ex">6 個資料夾 · 輪廓係數 0.30</span></div>
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-out"/></svg></div><span class="tag">匯出 / 回匯</span><b>拿出去整理，再拿回來</b><span>CSV（Excel 打開不亂碼）、Excel、JSON、統計交叉表、給外部 AI 的待分類檔；回匯前先預覽，不蓋掉手動標籤。</span><span class="ex">勾 2 個群組 → bookmarks.html</span></div>
+    <div class="card"><div class="ic"><svg class="i"><use href="#i-history"/></svg></div><span class="tag">變更紀錄</span><b>看得到改了什麼，挑著還原</b><span>不是 Ctrl+Z 全部倒回：每批動作逐格列出「原本 → 改成 → 目前」，勾選幾格還原，衝突的預設跳過。</span><span class="ex">還原本身也能再還原</span></div>
+  </div>
+</div></section>
+
+<section id="screens" class="alt"><div class="wrap">
+  <div class="head"><p class="eyebrow">Screens</p><h2>實際畫面</h2><p class="sub">點圖可以放大。截圖用的是示範資料：範例網址加上手動設定的示範標籤，不是真的跑 AI 的結果。</p></div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="tone" id="tone">畫面色調：<button data-t="auto" aria-pressed="true">跟著系統</button><button data-t="light" aria-pressed="false">淺色</button><button data-t="dark" aria-pressed="false">深色</button></div>
+  <figure class="window">
+    <div class="bar"><i></i><i></i><i></i><span id="addr">127.0.0.1:5000 · 表格</span></div>
+    <button class="shot-btn" id="shotBtn" aria-label="放大截圖"><img id="shotImg" src="img/table.jpg" alt="表格 畫面截圖" width="1600" height="1000"></button>
+  </figure>
+  <p class="caption" id="cap"></p>
+  <p class="note" id="lightOnly" hidden>這張只有淺色版截圖。</p>
+</div></section>
+
+<section id="rules"><div class="wrap">
+  <div class="head"><p class="eyebrow">Who decides</p><h2>誰說了算：你的決定永遠最大</h2><p class="sub">同一格可能同時被你、規則、AI 想填。順序固定，不會互相蓋來蓋去。</p></div>
+  <div class="two">
+    <div class="ladder">
+      <div><span class="n" style="background:#047857">1</span><div><b>🔒 鎖定的格子</b><span>你手動改過的自動鎖定。之後跑規則、跑 AI 都不會動它，除非你明確勾「也覆蓋已鎖定的格子」。</span></div></div>
+      <div><span class="n" style="background:#c26a00">2</span><div><b>規則</b><span>JSON 裡的 if-規則命中就填。不花 AI、很快，儲存前會告訴你「將影響幾筆」。</span></div></div>
+      <div><span class="n" style="background:#2563eb">3</span><div><b>AI</b><span>規則沒命中的，交給本機模型依問句和判斷標準分類。</span></div></div>
+      <div><span class="n" style="background:#64748b">4</span><div><b>預設值</b><span>都沒有答案時，才用欄位的預設值。</span></div></div>
+      <div style="border-style:dashed"><svg class="i" style="color:var(--acc)"><use href="#i-lock"/></svg><div><b>想讓 AI 蓋過規則？</b><span>勾選幾列 →「用 AI 重算並鎖定」。算完就鎖住，之後重跑規則也不會改回去。</span></div></div>
+    </div>
+    <div>
+<pre id="rulejson"><button class="copy" data-copy="rulejson">複製</button><span class="c">// 標籤定義 → 某個欄位 → 規則</span>
 {
-  const lb=document.getElementById('lb'),li=document.getElementById('lbImg'),lc=document.getElementById('lbCap');
-  document.querySelectorAll('.pic button').forEach(b=>b.addEventListener('click',()=>{
-    const img=b.querySelector('img'); li.src=img.src; li.alt=img.alt; lc.textContent=b.dataset.cap||'';
-    try{lb.showModal()}catch(e){}
-  }));
-  lb.addEventListener('click',()=>lb.close());
-  document.querySelectorAll('.copy').forEach(btn=>btn.addEventListener('click',async()=>{
-    const code=btn.parentElement.querySelector('code').innerText;
-    try{await navigator.clipboard.writeText(code);btn.textContent='已複製'}catch(e){btn.textContent='請手動選取'}
-    setTimeout(()=>btn.textContent='複製',1500);
-  }));
+  <span class="k">"id"</span>: <span class="s">"lab-ip"</span>,
+  <span class="k">"when"</span>: { <span class="k">"field"</span>: <span class="s">"url"</span>, <span class="k">"op"</span>: <span class="s">"contains"</span>,
+            <span class="k">"value"</span>: <span class="s">"140.112.180.152"</span> },
+  <span class="k">"then"</span>: { <span class="k">"set"</span>: <span class="s">"實驗室內網"</span> }
 }
+
+<span class="c">// 組合條件：GitHub 上、而且在「工作」資料夾底下</span>
+{
+  <span class="k">"id"</span>: <span class="s">"work-repo"</span>,
+  <span class="k">"when"</span>: { <span class="k">"all"</span>: [
+    { <span class="k">"field"</span>: <span class="s">"url"</span>, <span class="k">"op"</span>: <span class="s">"domain_is"</span>, <span class="k">"value"</span>: <span class="s">"github.com"</span> },
+    { <span class="k">"field"</span>: <span class="s">"folder"</span>, <span class="k">"op"</span>: <span class="s">"folder_under"</span>, <span class="k">"value"</span>: <span class="s">"工作"</span> }
+  ]},
+  <span class="k">"then"</span>: { <span class="k">"set"</span>: <span class="s">"程式碼庫"</span> }
+}</pre>
+      <p style="color:var(--soft);font-size:14px;margin:10px 0 0">完整語法（regex、ip_in、引用其他欄位 <code>col:&lt;key&gt;</code>、多選用 add）寫在 repo 的 <code>docs/RULES.md</code>。</p>
+    </div>
+  </div>
+</div></section>
+
+<section id="install" class="alt"><div class="wrap">
+  <div class="head"><p class="eyebrow">Install</p><h2>怎麼裝</h2><p class="sub">需要 Python 3.10 以上（建議 3.12）。Windows、macOS、Linux 都可以。</p></div>
+  <div class="steps">
+    <div class="step"><div><b>下載專案</b>
+<pre id="c1"><button class="copy" data-copy="c1">複製</button>git clone https://github.com/ChouYangEn/chrome_bookmark_cleaner.git
+cd chrome_bookmark_cleaner</pre></div></div>
+    <div class="step"><div><b>建虛擬環境、裝套件</b><p>Windows 改用 <code>py -3.12 -m venv .venv</code> 和 <code>.venv\Scripts\activate</code>。</p>
+<pre id="c2"><button class="copy" data-copy="c2">複製</button>python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt</pre></div></div>
+    <div class="step"><div><b>啟動</b><p>看到 <code>Running on http://127.0.0.1:5000</code> 就打開瀏覽器。那行 development server 的提醒是 Flask 固定會印的，自己用沒問題。</p>
+<pre id="c3"><button class="copy" data-copy="c3">複製</button>python run.py</pre></div></div>
+    <div class="step"><div><b>接上本機模型</b><p>到「LLM 設定」頁新增來源，端口號以 LM Studio / Ollama 畫面上顯示的為準。按「從伺服器載入模型清單」選模型，「測試連線」通過後儲存，馬上生效。</p></div></div>
+    <div class="step"><div><b>匯入你的書籤</b><p>Chrome：書籤管理員 → 右上角 ⋮ → 匯出書籤，再到「匯入」頁上傳。想先試試，可以用 repo 附的 <code>data/sample_bookmarks.html</code>。</p></div></div>
+  </div>
+</div></section>
+
+<section id="llm"><div class="wrap">
+  <div class="head"><p class="eyebrow">Local LLM</p><h2>接哪一種模型</h2><p class="sub">全部走 OpenAI 相容格式。來源可以設好幾個、排順序；失敗時會停下來問你，不會默默換來源。</p></div>
+  <div class="tbl"><table>
+    <thead><tr><th>來源</th><th>預設網址</th><th>說明</th></tr></thead>
+    <tbody>
+      <tr><td><b>LM Studio</b></td><td><code>http://localhost:1234/v1</code></td><td>要先在 Developer → Server 按 Start Server；端口以畫面為準。本機不用 API key。</td></tr>
+      <tr><td><b>Ollama</b></td><td><code>http://localhost:11434/v1</code></td><td>模型名稱像 <code>qwen3:8b-q8_0</code>；Q6_K 可能要從 Hugging Face 拉。</td></tr>
+      <tr><td><b>LLMOP 設定檔</b>（推薦）</td><td>設定檔名稱</td><td>本專案只記名稱，key 留在 llmop 自己的使用者資料夾，不進 repo。連結換了按「更換 API 連結」。</td></tr>
+      <tr><td><b>LLMOP 明文網址</b></td><td><code>http://127.0.0.1:8781/v1</code></td><td>key 只存在本機、不進 git 的設定檔。</td></tr>
+    </tbody>
+  </table></div>
+  <p style="color:var(--soft);font-size:14px;margin:12px 0 0">思考型模型（如 Qwen3）每次呼叫都給輸出上限 8192，回傳空白會自動加大上限重試，最多兩次。每次呼叫只記秒數、token 數、錯誤類型，不記內容。</p>
+</div></section>
+
+<section id="status" class="alt"><div class="wrap">
+  <div class="head"><p class="eyebrow">Status</p><h2>做到哪裡了</h2><p class="sub">老實列出來：哪些驗過、哪些還沒。</p></div>
+  <div class="status">
+    <div class="card"><h3>✅ 已完成</h3><ul>
+      <li>匯入、大表格、標籤定義與確認窗遷移</li><li>規則引擎、鎖定與覆蓋</li><li>LLM 設定頁（LM Studio / Ollama / LLMOP）</li><li>分群顯示、勾選群組匯出書籤</li><li>匯出 / 回匯 / 備份還原、變更紀錄</li><li>244 個自動測試通過，主要流程用瀏覽器走過</li></ul></div>
+    <div class="card"><h3>🧪 未實測</h3><ul>
+      <li>還沒接過真的 LM Studio / Ollama 跑分類（測試都用模擬模型）</li><li>Qwen 的模型名稱是暫定值，第一次用請從模型清單選</li><li>Qwen 的回傳格式能否正確解析，請先按「測試連線」</li></ul></div>
+    <div class="card"><h3>⏳ 尚未完成</h3><ul>
+      <li>第 2 階段：每個連結自己的「描述」欄、設定 AI 讀哪些欄位、文字型欄位</li><li>第 3 階段：可攜專案檔、命令列執行（不開網頁也能跑）</li></ul></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="promo">
+    <div><h2>原始碼、文件、範例書籤都在 GitHub</h2><p>Python · Flask · SQLite · scikit-learn。說明文件在 <code>docs/</code>。</p></div>
+    <div class="cta">
+      <a class="btn" href="https://github.com/ChouYangEn/chrome_bookmark_cleaner" target="_blank" rel="noopener"><svg class="i"><use href="#i-gh"/></svg>前往 GitHub</a>
+      <a class="btn ghost" href="#install">怎麼裝</a>
+    </div>
+  </div>
+</div></section>
+</main>
+
+<footer>Bookmark Tagger 書籤整理器 · 截圖為示範資料 · 本頁原始檔在 repo 的 <code>docs/showcase/</code></footer>
+
+<dialog class="lb" id="lb"><button id="lbClose">關閉 ✕</button><img id="lbImg" alt=""></dialog>
+
+<script>
+const SHOTS=[
+  {k:'table',t:'表格',a:'表格',dark:1,c:'<b>大表格</b>：固定欄位（名稱、網址、資料夾、帳號、加入時間）後面接你定義的標籤欄。藍色是 AI、橘色是規則、綠色是手動；每欄標題有「重新執行此欄」。'},
+  {k:'table-menu',t:'勾選列動作',a:'表格',dark:0,c:'<b>勾選列動作</b>：用 AI 重算並鎖定（覆蓋規則）、只套用規則、依預設流程重算、解除鎖定。'},
+  {k:'import',t:'匯入',a:'匯入',dark:1,c:'<b>匯入</b>：上傳 Chrome 匯出的書籤 HTML，或設定檔裡的 Bookmarks JSON，可以標記來自哪個帳號。'},
+  {k:'schema',t:'標籤定義',a:'標籤定義',dark:1,c:'<b>標籤定義</b>：用 JSON 定義每個欄位的問句、分類、判斷標準和權重。儲存時比對差異，逐項問你要不要改名、清除或重跑。'},
+  {k:'rules',t:'規則',a:'標籤定義',dark:0,c:'<b>規則卡片</b>：每個欄位都能寫 if-規則，按「測試規則」先看命中幾筆和範例，不會寫進資料。'},
+  {k:'settings',t:'LLM 設定',a:'LLM 設定',dark:1,c:'<b>LLM 設定</b>：新增 LM Studio / Ollama / LLMOP 來源，自己填網址和端口，從伺服器載入模型清單，Q6 / Q8 一鍵切換，五步連線測試。'},
+  {k:'clusters',t:'分群',a:'分群顯示',dark:1,c:'<b>分群顯示</b>：選要用哪些標籤欄和權重，自動決定群數；左邊勾選群組，按一下匯出成 Chrome / Firefox 都能匯入的書籤檔。'},
+  {k:'export',t:'匯出 / 回匯',a:'匯出 / 回匯',dark:1,c:'<b>匯出 / 回匯</b>：CSV、Excel、JSON、統計交叉表、給外部 AI 的待分類檔；回匯先預覽會更新幾筆，再確認寫入。'},
+  {k:'history',t:'變更紀錄',a:'變更紀錄',dark:1,c:'<b>變更紀錄</b>：每批動作逐格列出原本、改成、目前的值，勾選要還原的格子；之後又被改過的會標成衝突，預設跳過。'}
+];
+let cur=0, tone='auto';
+const mq=matchMedia('(prefers-color-scheme: dark)');
+const tabs=document.getElementById('tabs');
+SHOTS.forEach((s,i)=>{const b=document.createElement('button');b.setAttribute('role','tab');b.textContent=s.t;b.onclick=()=>show(i);tabs.appendChild(b)});
+function isDark(){return tone==='dark'||(tone==='auto'&&mq.matches)}
+function show(i){
+  cur=i;const s=SHOTS[i];
+  [...tabs.children].forEach((b,j)=>b.setAttribute('aria-selected',String(j===i)));
+  const img=document.getElementById('shotImg');
+  img.src='img/'+s.k+(isDark()&&s.dark?'-dark':'')+'.jpg';img.alt=s.t+' 畫面截圖';
+  document.getElementById('addr').textContent='127.0.0.1:5000 · '+s.a;
+  document.getElementById('cap').innerHTML=s.c;
+  document.getElementById('lightOnly').hidden=!(isDark()&&!s.dark);
+}
+document.querySelectorAll('#tone button').forEach(b=>b.onclick=()=>{tone=b.dataset.t;document.querySelectorAll('#tone button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));show(cur)});
+mq.addEventListener('change',()=>show(cur));
+show(0);
+const lb=document.getElementById('lb');
+document.getElementById('shotBtn').onclick=()=>{document.getElementById('lbImg').src=document.getElementById('shotImg').src;lb.showModal()};
+document.getElementById('lbClose').onclick=()=>lb.close();
+lb.onclick=e=>{if(e.target===lb)lb.close()};
+document.querySelectorAll('.copy').forEach(b=>b.onclick=()=>{
+  const pre=document.getElementById(b.dataset.copy);
+  const t=[...pre.childNodes].filter(n=>n!==b).map(n=>n.textContent).join('');
+  navigator.clipboard.writeText(t).then(()=>{b.textContent='已複製';setTimeout(()=>b.textContent='複製',1500)});
+});
 </script>
 </body>
 </html>
