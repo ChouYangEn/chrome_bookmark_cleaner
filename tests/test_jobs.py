@@ -48,16 +48,21 @@ def test_only_missing_and_overwrite(app):
                                                "value": "程式開發", "source": "ai"}
 
 
-def test_connection_failure_aborts(app):
+def test_connection_failure_retries_then_stops(app):
     conn = _seed(app, 5)
+    calls = {"n": 0}
 
     class Down:
         def complete(self, *a, **k):
+            calls["n"] += 1
             raise LLMConnectionError("refused")
 
     jid = job_runner.start_classify_job(app, dim_key="topic", run_sync=True, client=Down())
     j = _job(conn, jid)
-    assert j["status"] == "failed" and "refused" in j["error"] and j["done"] == 3
+    # offline: 1 call + TRANSIENT_RETRIES retries on the first item, then stop; items stay unfinished
+    assert calls["n"] == 1 + job_runner.TRANSIENT_RETRIES
+    assert j["status"] == "failed" and "refused" in j["error"] and j["done"] == 0
+    assert j["failure"]["kind_hint"] == "offline"
 
 
 def test_per_item_errors_keep_going(app):
@@ -148,13 +153,11 @@ def test_apply_starts_rerun_job(app, client):
 
 def test_llm_test_endpoint(client, app):
     r = client.get("/api/llm/test").get_json()
-    assert r["ok"] is True and r["backend"] == "fake"
-    app.config.update(LLM_BACKEND="openai_compat", LLM_BASE_URL="http://127.0.0.1:9/v1", LLM_TIMEOUT=2)
-    r = client.get("/api/llm/test").get_json()
-    assert r["ok"] is False and "無法連線" in r["error"]
-    app.config["LLM_BACKEND"] = "llmop"
-    r = client.get("/api/llm/test").get_json()
-    assert r["ok"] is False and "LLMOP" in r["error"]
+    assert r["ok"] is True and r["type"] == "fake"
+    bad = {"name": "LM", "type": "local_openai", "base_url": "http://127.0.0.1:9/v1", "timeout": 5}
+    r = client.post("/api/llm/test", json={"source": bad, "send": True}).get_json()
+    assert r["ok"] is False and "連不到 http://127.0.0.1:9/v1" in r["error"] and "埠號" in r["error"]
+    assert [s["status"] for s in r["steps"]] == ["skip", "fail"]
 
 
 def test_stale_jobs_marked_failed(app):

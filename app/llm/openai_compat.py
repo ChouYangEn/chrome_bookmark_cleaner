@@ -1,108 +1,116 @@
-"""OpenAI-compatible HTTP backend (Ollama / LM Studio / llama.cpp server / OpenAI)."""
+"""OpenAI-compatible HTTP client: ``local_openai`` (LM Studio / Ollama / llama.cpp) and
+``llmop_http`` (plain /v1 of an LLMOP gateway, local 8781 or <API_LINK>/v1)."""
+from __future__ import annotations
+
+import time
+
 import requests
 
-from .base import LLMConnectionError, LLMError
+from . import errors
+from .base import BaseSourceClient, LLMError, parse_chat_reply
+from .sources import from_legacy_config, normalize, resolve_api_key
 
 
-class OpenAICompatClient:
-    def __init__(self, config):
-        self.base_url = (config.get("LLM_BASE_URL") or "http://localhost:11434/v1").rstrip("/")
-        self.model = config.get("LLM_MODEL") or ""
-        self.api_key = config.get("LLM_API_KEY") or ""
-        self.timeout = float(config.get("LLM_TIMEOUT") or 120)
-        self.embed_model = config.get("LLM_EMBED_MODEL") or self.model
+class OpenAICompatClient(BaseSourceClient):
+    def __init__(self, source: dict, *, call_logger=None, tokens_per_second=None):
+        if "type" not in source:  # legacy env-style config mapping
+            source = from_legacy_config(source)
+        self.source = normalize(source)
+        self.source_type = self.source.get("type") or "local_openai"
+        self.base_url = (self.source.get("base_url") or "").rstrip("/")
+        self.api_key = resolve_api_key(self.source)
+        self.embed_model = self.model
+        self.call_logger = call_logger
+        if tokens_per_second:
+            self.tokens_per_second = float(tokens_per_second)
         self._embed_supported = True
 
+    # ------------------------------------------------------------------ http
     def _headers(self):
         h = {"Content-Type": "application/json"}
         if self.api_key:
             h["Authorization"] = f"Bearer {self.api_key}"
         return h
 
-    def _post(self, path, payload):
+    def _request(self, method, path, payload=None, timeout=None):
         url = f"{self.base_url}{path}"
+        timeout = self.timeout if timeout is None else timeout
         try:
-            r = requests.post(url, json=payload, headers=self._headers(), timeout=self.timeout)
-        except requests.exceptions.ConnectionError as e:
-            raise LLMConnectionError(
-                f"無法連線到 LLM 伺服器 {self.base_url}（請確認 Ollama / LM Studio 已啟動，"
-                f"並檢查 LLM_BASE_URL）: {e}") from e
-        except requests.exceptions.Timeout as e:
-            raise LLMError(f"LLM 請求逾時（{self.timeout:.0f} 秒）: {url}") from e
+            if method == "GET":
+                return requests.get(url, headers=self._headers(), timeout=timeout)
+            return requests.post(url, json=payload, headers=self._headers(), timeout=timeout)
         except requests.exceptions.RequestException as e:
-            raise LLMError(f"LLM 請求失敗: {e}") from e
+            raise errors.from_requests_exc(e, source_type=self.source_type, url=self.base_url,
+                                           timeout=timeout) from e
+
+    def _check(self, r, path):
+        if r.status_code >= 400:
+            raise errors.from_http(r, source_type=self.source_type, url=f"{self.base_url}{path}")
         return r
 
-    @staticmethod
-    def _err_detail(r):
+    def _json(self, r):
         try:
-            data = r.json()
-            err = data.get("error")
-            if isinstance(err, dict):
-                return err.get("message") or str(err)
-            return str(err or data)[:300]
-        except ValueError:
-            return (r.text or "")[:300]
+            return r.json()
+        except ValueError as e:
+            if self.source_type == "llmop_http":
+                # A 200 HTML page means the secret path / link is wrong.
+                raise LLMError("伺服器回的不是 JSON：API 連結可能已更換，或網址少了 /v1",
+                               kind_hint="link_changed", code="not_json") from e
+            raise LLMError(f"伺服器回的不是 JSON：{(r.text or '')[:200]}", kind_hint="server",
+                           code="bad_response") from e
 
-    def complete(self, prompt, *, system=None, temperature=0.0, max_tokens=512):
-        messages = []
-        if system:
-            messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": prompt})
-        payload = {"model": self.model, "messages": messages,
-                   "temperature": temperature, "max_tokens": max_tokens, "stream": False}
-        r = self._post("/chat/completions", payload)
-        if r.status_code == 401 or r.status_code == 403:
-            raise LLMError(f"LLM 驗證失敗（HTTP {r.status_code}），請檢查 LLM_API_KEY: {self._err_detail(r)}")
-        if r.status_code == 404:
-            raise LLMError(f"找不到端點或模型（HTTP 404）。請確認 LLM_BASE_URL 是否包含 /v1，"
-                           f"以及模型「{self.model}」是否存在: {self._err_detail(r)}")
-        if r.status_code >= 400:
-            raise LLMError(f"LLM 回傳錯誤 HTTP {r.status_code}: {self._err_detail(r)}")
-        try:
-            data = r.json()
-            msg = data["choices"][0]["message"]
-            content = msg.get("content")
-            if not content and msg.get("reasoning_content"):
-                content = msg["reasoning_content"]
-            return content or ""
-        except (ValueError, KeyError, IndexError, TypeError) as e:
-            raise LLMError(f"無法解析 LLM 回應: {(r.text or '')[:300]}") from e
+    # ------------------------------------------------------------------ BaseSourceClient
+    def _chat_once(self, messages, temperature, max_tokens):
+        payload = {"messages": messages, "temperature": temperature,
+                   "max_tokens": int(max_tokens), "stream": False}
+        if self.model:
+            payload["model"] = self.model
+        elif self.source_type == "llmop_http":
+            payload["model"] = "default"  # the gateway picks its configured model
+        t0 = time.monotonic()
+        r = self._check(self._request("POST", "/chat/completions", payload), "/chat/completions")
+        return parse_chat_reply(self._json(r), time.monotonic() - t0)
+
+    def list_models(self):
+        """GET {base}/models -> list of {"id", "context_length"?, ...}."""
+        r = self._check(self._request("GET", "/models", timeout=min(self.timeout, 15)), "/models")
+        data = self._json(r)
+        items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise LLMError(f"無法解析模型清單：{str(data)[:200]}", kind_hint="server", code="bad_response")
+        out = []
+        for m in items:
+            if isinstance(m, dict) and m.get("id"):
+                d = {"id": m["id"], "owned_by": m.get("owned_by", "")}
+                ctx = m.get("context_length") or m.get("max_context_length") or m.get("loaded_context_length")
+                d["context_length"] = ctx if isinstance(ctx, int) else None
+                out.append(d)
+        return out
+
+    def me(self):
+        """GET {base}/me (LLMOP gateways only). Raises LLMError (auth / encryption_required …)."""
+        if self.source_type != "llmop_http":
+            return None
+        r = self._check(self._request("GET", "/me", timeout=min(self.timeout, 15)), "/me")
+        return self._json(r)
 
     def embed(self, texts):
         if not self._embed_supported or not texts:
             return None
+        payload = {"input": list(texts)}
+        if self.embed_model:
+            payload["model"] = self.embed_model
         try:
-            r = self._post("/embeddings", {"model": self.embed_model, "input": list(texts)})
+            r = self._request("POST", "/embeddings", payload)
         except LLMError:
             return None
-        if r.status_code in (404, 405, 501) or r.status_code >= 400:
+        if r.status_code >= 400:
             if r.status_code in (404, 405, 501):
                 self._embed_supported = False
             return None
         try:
-            data = r.json()["data"]
-            data = sorted(data, key=lambda d: d.get("index", 0))
+            data = sorted(r.json()["data"], key=lambda d: d.get("index", 0))
             vecs = [d["embedding"] for d in data]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             return None
-        if len(vecs) != len(texts):
-            return None
-        return vecs
-
-    def list_models(self):
-        """GET {base}/models -> list of {"id", ...} dicts (raises LLMError on failure)."""
-        url = f"{self.base_url}/models"
-        try:
-            r = requests.get(url, headers=self._headers(), timeout=min(self.timeout, 15))
-        except requests.exceptions.ConnectionError as e:
-            raise LLMConnectionError(f"無法連線到 LLM 伺服器 {self.base_url}: {e}") from e
-        except requests.exceptions.RequestException as e:
-            raise LLMError(f"LLM 請求失敗: {e}") from e
-        if r.status_code >= 400:
-            raise LLMError(f"列出模型失敗 HTTP {r.status_code}: {self._err_detail(r)}")
-        try:
-            data = r.json().get("data") or []
-        except (ValueError, AttributeError) as e:
-            raise LLMError(f"無法解析模型清單: {(r.text or '')[:300]}") from e
-        return [m for m in data if isinstance(m, dict) and m.get("id")]
+        return vecs if len(vecs) == len(texts) else None

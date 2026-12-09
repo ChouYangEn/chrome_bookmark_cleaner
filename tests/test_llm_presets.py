@@ -74,7 +74,7 @@ def test_api_llm_models(tmp_path, monkeypatch):
 
     monkeypatch.setattr(requests, "get", fake_get)
     app = _app(tmp_path, LLM_BACKEND="openai_compat", LLM_BASE_URL="http://lm:1234/v1",
-               LLM_MODEL="qwen/qwen3-8b")
+               LLM_MODEL="text-embedding-nomic")
     r = app.test_client().get("/api/llm/models").get_json()
     assert seen == ["http://lm:1234/v1/models"]
     assert r["ok"] and r["ids"] == ["qwen/qwen3-8b", "text-embedding-nomic"]
@@ -98,13 +98,15 @@ def test_api_llm_models_llmop_and_fake(tmp_path, monkeypatch):
     app = _app(tmp_path, LLM_BACKEND="llmop", LLMOP_MODEL="qwen3.5:9b")
     r = app.test_client().get("/api/llm/models").get_json()
     assert r["ids"] == ["qwen3.5:9b"] and r["base_url"] == "http://127.0.0.1:8781/v1"
-    app = _app(tmp_path, LLM_BACKEND="fake")
-    assert app.test_client().get("/api/llm/models").get_json()["models"] == []
+    (tmp_path / "f").mkdir()
+    app = _app(tmp_path / "f", LLM_BACKEND="fake")
+    assert app.test_client().get("/api/llm/models").get_json()["ids"] == ["fake"]
 
 
-def test_schema_page_shows_presets(tmp_path):
-    html = _app(tmp_path, LLM_BACKEND="fake").test_client().get("/schema").get_data(as_text=True)
-    assert "btn-llm-models" in html and "量化" in html
+def test_schema_page_shows_llm_summary(tmp_path):
+    html = _app(tmp_path, LLM_BACKEND="openai_compat", LLM_PROVIDER="ollama",
+                LLM_MODEL_Q8="qwen3:8b-q8_0", LLM_QUANT="q8").test_client().get("/schema").get_data(as_text=True)
+    assert 'href="/settings"' in html and "Ollama" in html and "唯讀" not in html
 
 
 def test_dotenv_loader(tmp_path, monkeypatch):

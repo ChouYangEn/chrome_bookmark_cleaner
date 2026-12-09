@@ -65,8 +65,8 @@ def _client(params):
     if not params.get("use_embeddings"):
         return None
     try:
-        from ..llm import get_llm_client
-        return get_llm_client(current_app.config)
+        from ..services import llm_runtime
+        return llm_runtime.build_client(current_app.config)[0]
     except Exception:  # backend not available -> embeddings skipped
         return None
 

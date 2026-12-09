@@ -12,7 +12,11 @@ class Config:
     SCHEMA_PATH = os.environ.get("SCHEMA_PATH", str(BASE_DIR / "data" / "schema.json"))
     MAX_CONTENT_LENGTH = 50 * 1024 * 1024
 
-    # LLM settings (see ARCHITECTURE.md)
+    # LLM settings are edited on the /settings page and stored in LLM_SETTINGS_PATH
+    # (default: llm_settings.json next to DATABASE, i.e. data/llm_settings.json; gitignored).
+    # The LLM_* / LLMOP_* variables below only SEED that file on first run (docs/LLM_SETUP.md).
+    LLM_SETTINGS_PATH = os.environ.get("LLM_SETTINGS_PATH", "")
+    LLM_RETRY_DELAY = float(os.environ.get("LLM_RETRY_DELAY", "3"))  # offline/server retry spacing (s)
     LLM_BACKEND = os.environ.get("LLM_BACKEND", "openai_compat")  # openai_compat | llmop | fake
     # Local-LLM presets (app/llm/presets.py, docs/LLM_SETUP.md). LLM_BASE_URL / LLM_MODEL set
     # explicitly in the environment override the presets; otherwise they are derived from
@@ -38,7 +42,5 @@ class Config:
     LLMOP_PROFILE = os.environ.get("LLMOP_PROFILE", "")  # sdk mode: llmop client profile name
     LLMOP_HOME = os.environ.get("LLMOP_HOME", "")  # sdk mode: profile dir (default ~/.llmop)
     LLMOP_TIMEOUT = os.environ.get("LLMOP_TIMEOUT", "")  # empty -> LLM_TIMEOUT
-    LLMOP_EMBED = os.environ.get("LLMOP_EMBED", "1")  # 0 = never call /v1/embeddings
-    LLMOP_EMPTY_RETRIES = os.environ.get("LLMOP_EMPTY_RETRIES", "1")
 
     PAGE_SIZE = 20

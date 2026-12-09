@@ -5,9 +5,9 @@ import json
 from flask import Blueprint, Response, current_app, jsonify, render_template, request
 
 from ..db import get_db
-from ..llm import LLMError, get_llm_client, presets
+from ..llm import sources as llm_sources
 from ..schema_store import SchemaError, load_schema, save_schema, validate_schema
-from ..services import job_runner, tags
+from ..services import job_runner, llm_settings, tags
 from ..services.schema_diff import apply_actions, diff_schema, strip_renames
 
 bp = Blueprint("schema", __name__)
@@ -42,40 +42,15 @@ def tag_counts(db) -> dict:
 
 @bp.get("/schema")
 def schema_page():
-    cfg = current_app.config
-    r = presets.resolve(cfg)
-    llm = {"backend": cfg.get("LLM_BACKEND"), "base_url": r["base_url"],
-           "model": r["model"], "timeout": cfg.get("LLM_TIMEOUT"),
-           "has_key": bool(cfg.get("LLM_API_KEY")),
-           "provider": r["provider"], "quant": r["quant"], "model_source": r["model_source"]}
-    if (cfg.get("LLM_BACKEND") or "").lower() == "llmop":
-        llm["base_url"] = (f"profile:{cfg.get('LLMOP_PROFILE')}" if cfg.get("LLMOP_PROFILE")
-                           else cfg.get("LLMOP_BASE_URL"))
+    data = llm_settings.load(current_app.config)
+    src = llm_settings.find_source(data)
+    llm = None
+    if src:
+        llm = {"name": src["name"], "type_label": llm_sources.TYPE_LABELS.get(src["type"], src["type"]),
+               "model": llm_sources.effective_model(src),
+               "where": (f"設定檔 {src['profile']}" if src["type"] == "llmop_profile" else src["base_url"]),
+               "seeded": bool(data.get("seeded"))}
     return render_template("schema.html", llm=llm)
-
-
-@bp.get("/api/llm/models")
-def llm_models():
-    """List the model ids the configured LLM server exposes (GET {base}/models)."""
-    cfg = current_app.config
-    r = presets.resolve(cfg)
-    backend = (cfg.get("LLM_BACKEND") or "openai_compat").lower()
-    info = {"backend": backend, "provider": r["provider"], "quant": r["quant"],
-            "base_url": r["base_url"], "model": r["model"], "model_source": r["model_source"],
-            "llmop_init": presets.llmop_init_command(cfg)}
-    if backend == "llmop":
-        info["base_url"] = (f"profile:{cfg.get('LLMOP_PROFILE')}" if cfg.get("LLMOP_PROFILE")
-                            else cfg.get("LLMOP_BASE_URL"))
-        info["model"] = cfg.get("LLMOP_MODEL") or r["model"]
-    try:
-        client = get_llm_client(cfg)
-        lister = getattr(client, "list_models", None)
-        models = lister() if lister else []
-    except LLMError as e:
-        return jsonify(ok=False, error=str(e), models=[], **info), 502
-    ids = [m["id"] for m in models]
-    return jsonify(ok=True, models=models, ids=ids,
-                   configured_model_found=(info["model"] in ids) if ids else None, **info)
 
 
 @bp.get("/api/schema")

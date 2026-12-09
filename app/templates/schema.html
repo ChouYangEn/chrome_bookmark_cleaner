@@ -8,26 +8,20 @@
   </div>
 </div>
 
-<section class="card llm-box">
-  <h3 class="card-title">LLM 設定 <span class="muted">（唯讀，請以環境變數修改）</span></h3>
-  <div class="kv">
-    <div><span>後端</span><code>{{ llm.backend }}</code></div>
-    <div><span>網址</span><code>{{ llm.base_url }}</code></div>
-    <div><span>模型</span><code>{{ llm.model }}</code></div>
-    <div><span>逾時</span><span>{{ llm.timeout }} 秒</span></div>
-    <div><span>API Key</span><span>{{ "已設定" if llm.has_key else "未設定" }}</span></div>
-    <div><span>預設供應者</span><code>{{ llm.provider }}</code></div>
-    <div><span>量化</span><code>{{ llm.quant }}</code></div>
-    <div><span>模型來源</span><code>{{ llm.model_source }}</code></div>
-  </div>
-  {% if llm.model_source.startswith("placeholder") %}<div class="alert alert-warn small" style="margin-bottom: var(--s3);">預設值僅為暫定，請由下方清單複製正確 id 到 LLM_MODEL_Q6 / LLM_MODEL_Q8</div>{% endif %}
+<section class="card llm-summary">
   <div class="row gap-lg">
-    <span class="row"><button id="btn-llm-test" type="button">測試 LLM 連線</button>
-    <span id="llm-result" class="muted"></span></span>
-    <span class="row"><button id="btn-llm-models" type="button">列出伺服器上的模型</button>
-    <span id="llm-models-status" class="muted"></span></span>
+    <h3 class="card-title" style="margin:0;">LLM 來源</h3>
+    {% if llm %}
+    <span class="row gap-sm"><span class="muted small">主要</span><b>{{ llm.name }}</b><span class="badge">{{ llm.type_label }}</span></span>
+    <span class="row gap-sm"><span class="muted small">模型</span>{% if llm.model %}<code>{{ llm.model }}</code>{% else %}<span class="muted">（未指定，由伺服器決定）</span>{% endif %}</span>
+    <span class="row gap-sm truncate"><span class="muted small">位置</span><code>{{ llm.where }}</code></span>
+    {% if llm.seeded %}<span class="badge badge-warn" title="data/llm_settings.json 還沒建立，目前用環境變數／.env 的值">來自環境變數（尚未存檔）</span>{% endif %}
+    {% else %}
+    <span class="badge badge-danger">尚未設定</span>
+    {% endif %}
+    <span class="spacer"></span>
+    <a class="btn btn-primary" href="/settings">前往 LLM 設定</a>
   </div>
-  <ul id="llm-models" class="muted" style="margin:8px 0 0;"></ul>
 </section>
 
 <div id="msg"></div>
@@ -65,30 +59,4 @@
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='schema.js') }}"></script>
-<script>
-(function () {
-  const btn = document.getElementById("btn-llm-models");
-  const status = document.getElementById("llm-models-status");
-  const list = document.getElementById("llm-models");
-  btn.addEventListener("click", async () => {
-    status.textContent = "讀取中…"; status.style.color = ""; list.textContent = "";
-    try {
-      const r = await (await fetch("/api/llm/models")).json();
-      if (!r.ok) { status.textContent = "失敗：" + r.error; status.style.color = "var(--danger)"; return; }
-      status.textContent = `共 ${r.ids.length} 個（${r.base_url}）` +
-        (r.configured_model_found === false ? `；目前設定的模型「${r.model}」不在清單中` : "");
-      status.style.color = r.configured_model_found === false ? "var(--danger)" : "var(--ok)";
-      for (const m of r.models) {
-        const li = document.createElement("li");
-        li.className = "badge";
-        const code = document.createElement("code");
-        code.textContent = m.id;
-        li.appendChild(code);
-        if (m.id === r.model) li.appendChild(document.createTextNode("  ← 目前使用"));
-        list.appendChild(li);
-      }
-    } catch (e) { status.textContent = "失敗：" + e.message; status.style.color = "var(--danger)"; }
-  });
-})();
-</script>
 {% endblock %}

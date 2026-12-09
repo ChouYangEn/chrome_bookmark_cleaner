@@ -1,10 +1,8 @@
-"""/api/jobs* and /api/llm/test (Agent B)."""
+"""/api/jobs* (Agent B). LLM endpoints live in blueprints/settings.py."""
 from flask import Blueprint, current_app, jsonify, request
 
 from ..db import get_db
-from ..llm import get_llm_client
-from ..llm.base import LLMError
-from ..services import job_runner
+from ..services import job_runner, llm_settings
 
 bp = Blueprint("jobs", __name__)
 
@@ -44,8 +42,19 @@ def classify():
         fetch_pages=_bool(data.get("fetch_pages"), False),
         overwrite_manual=_bool(data.get("overwrite_manual"), False),
         run_sync=bool(current_app.config.get("JOBS_RUN_SYNC")),
+        source=(data.get("source") or None),
     )
     return jsonify(job_id=job_id)
+
+
+def _with_options(job):
+    """Add what the UI needs to offer after a failure: retry + explicit fallback sources."""
+    if job and job.get("status") == "failed" and job.get("failure"):
+        settings = llm_settings.load(current_app.config)
+        used = job.get("source") or (job.get("failure") or {}).get("source") or ""
+        job["fallback_options"] = [s["name"] for s in llm_settings.fallback_candidates(settings, [used])]
+        job["can_retry"] = True
+    return job
 
 
 @bp.get("/api/jobs")
@@ -59,7 +68,22 @@ def get_job(job_id):
     job = job_runner.get_job(get_db(), job_id)
     if not job:
         return jsonify(error="找不到工作"), 404
-    return jsonify(job)
+    return jsonify(_with_options(job))
+
+
+@bp.post("/api/jobs/<job_id>/retry")
+def retry(job_id):
+    """重試 (same source) or 改用<備援>重跑 (body {"source": name}); unfinished items remain."""
+    data = request.get_json(silent=True) or {}
+    source = data.get("source") or None
+    if source and llm_settings.find_source(llm_settings.load(current_app.config), source) is None:
+        return jsonify(error=f"找不到來源「{source}」"), 400
+    try:
+        new_id = job_runner.retry_job(current_app._get_current_object(), job_id, source,
+                                      run_sync=bool(current_app.config.get("JOBS_RUN_SYNC")))
+    except KeyError:
+        return jsonify(error="找不到工作"), 404
+    return jsonify(job_id=new_id)
 
 
 @bp.post("/api/jobs/<job_id>/cancel")
@@ -67,18 +91,3 @@ def cancel(job_id):
     if not job_runner.cancel_job(current_app.config["DATABASE"], job_id):
         return jsonify(error="找不到工作"), 404
     return jsonify(job_runner.get_job(get_db(), job_id))
-
-
-@bp.get("/api/llm/test")
-def llm_test():
-    cfg = current_app.config
-    info = {"backend": cfg.get("LLM_BACKEND"), "base_url": cfg.get("LLM_BASE_URL"),
-            "model": cfg.get("LLM_MODEL")}
-    try:
-        client = get_llm_client(cfg)
-        text = client.complete('請只回覆 JSON：{"ok": true}', temperature=0.0, max_tokens=32)
-    except LLMError as e:
-        return jsonify(ok=False, error=str(e), **info)
-    except Exception as e:  # noqa: BLE001
-        return jsonify(ok=False, error=f"{type(e).__name__}: {e}", **info)
-    return jsonify(ok=True, reply=(text or "")[:500], **info)

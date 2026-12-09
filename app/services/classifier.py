@@ -174,7 +174,9 @@ def classify(client, dimension, bookmark, page_summary=None, *, raise_errors=Fal
     from app.llm.base import LLMError
     prompt = build_prompt(dimension, bookmark, page_summary)
     try:
-        text = client.complete(prompt, system=SYSTEM_PROMPT, temperature=0.0, max_tokens=256)
+        # No max_tokens here: the client uses its source's setting (default 8192) because
+        # thinking models spend 1500-3500 tokens before answering (INTEGRATION_GUIDE 2.2).
+        text = client.complete(prompt, system=SYSTEM_PROMPT, temperature=0.0)
     except LLMError:
         if raise_errors:
             raise

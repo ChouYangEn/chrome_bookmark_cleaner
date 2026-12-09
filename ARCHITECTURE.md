@@ -15,32 +15,39 @@ pytest -q
 ```
 run.py                     entry point
 app/__init__.py            create_app(config=None): config, db init, blueprint registration
-app/config.py              Config defaults (DB path, schema path, LLM settings via env)
+app/config.py              Config defaults (DB path, schema path; LLM env vars only seed llm_settings.json)
 app/db.py                  sqlite3 helpers: get_db(), init_db(), query helpers
 app/schema_store.py        load_schema(), save_schema(), get_dimension(key)
 app/blueprints/
     importer.py            /import            (Agent A)
     table.py               /  and /api/table*  (Agent A)
     schema.py              /schema, /api/schema*  (Agent B)
-    jobs.py                /api/jobs*          (Agent B)
+    jobs.py                /api/jobs*  (classify, retry, cancel)
+    settings.py            /settings (LLM 設定) and /api/llm/* (settings, test, models, profiles, slot, stats)
     clusters.py            /clusters, /api/clusters*  (Agent C)
 app/services/
     bookmark_import.py     parse Netscape HTML + Chrome JSON  (A)
     tags.py                tag read/write/rename/delete helpers (A owns; B, C use)
     schema_diff.py         diff old/new schema → migration proposals (B)
     classifier.py          build prompt, call LLM, parse answer (B)
-    job_runner.py          background thread jobs with progress (B)
+    job_runner.py          background thread jobs with progress + LLM failure policy (kind_hint)
+    llm_settings.py        data/llm_settings.json store: sources list, primary, auto_fallback (seeded from env)
+    llm_runtime.py         build a client per job/request, llm_calls logging, stats, 5-step connection test
     page_fetch.py          optional fetch of page title/description (B)
     vectorize.py           bookmark → feature vector (C)
     clustering.py          PCA + clustering + folder naming (C)
 app/llm/
-    base.py                LLMClient interface  (shared, defined below)
-    openai_compat.py       default backend: OpenAI-compatible HTTP (Ollama / LM Studio / llama.cpp) (B)
-    llmop_adapter.py       adapter for the user's LLMOP package (Agent D, later)
-    __init__.py            get_llm_client(config) factory
-app/templates/base.html    shared layout with nav: 表格 | 匯入 | 標籤定義 | 分群顯示
+    base.py                LLMClient interface, LLMError(kind_hint…), empty-reply ladder for thinking models
+    errors.py              HTTP / requests / llmop SdkError -> LLMError with kind_hint (INTEGRATION_GUIDE 2.5)
+    sources.py             source dict schema, defaults (timeouts per kind), validation, legacy env conversion
+    openai_compat.py       local_openai + llmop_http: OpenAI-compatible HTTP
+    llmop_adapter.py       llmop_profile: llmop.sdk Client.from_profile (per job; re-create on link_changed)
+    presets.py             legacy LM Studio / Ollama presets (seeding)
+    __init__.py            get_llm_client(source_dict | legacy_config) factory
+app/templates/base.html    shared layout with nav: 表格 | 匯入 | 標籤定義 | LLM 設定 | 分群顯示 | 匯出
 data/schema.json           the injected tag schema (editable on /schema)
-data/app.db                sqlite (gitignored)
+data/app.db                sqlite (gitignored; tables bookmarks, tags, jobs, llm_calls)
+data/llm_settings.json     per-user LLM sources (gitignored; may hold an API key typed in the UI)
 ```
 
 ## Database (sqlite, created by app/db.py:init_db)
@@ -108,9 +115,11 @@ Category identity = name (within a dimension). Dimension identity = key.
 
 ## Jobs API (Agent B)
 - POST `/api/jobs/classify` {dim_key?: str|null, bookmark_ids?: [int]|null,
-  only_missing: bool=true, fetch_pages: bool=false} → {job_id}
+  only_missing: bool=true, fetch_pages: bool=false, source?: LLM source name} → {job_id}
   (dim_key null = all dimensions; this is what “重新執行此欄位” calls with only_missing=false)
-- GET `/api/jobs/<id>` → job row; GET `/api/jobs` → recent jobs
+- GET `/api/jobs/<id>` → job row (+ `source`, `note`, `failure` {kind_hint, code, message, source, retry_after},
+  and when failed: `fallback_options` [source names], `can_retry`); GET `/api/jobs` → recent jobs
+- POST `/api/jobs/<id>/retry` {source?} → {job_id}: resume a stopped job (same or explicitly chosen source)
 - POST `/api/jobs/<id>/cancel`
 Manual tags (source='manual') are never overwritten by AI unless `overwrite_manual: true`.
 
@@ -118,14 +127,21 @@ Manual tags (source='manual') are never overwritten by AI unless `overwrite_manu
 ```python
 class LLMClient(Protocol):
     def complete(self, prompt: str, *, system: str | None = None,
-                 temperature: float = 0.0, max_tokens: int = 512) -> str: ...
-    def embed(self, texts: list[str]) -> list[list[float]] | None: ...  # None if unsupported
-get_llm_client(config) -> LLMClient     # chooses backend by config LLM_BACKEND
+                 temperature: float | None = None, max_tokens: int | None = None) -> str: ...
+    def embed(self, texts: list[str]) -> list[list[float]] | None: ...  # None if unsupported (e2e)
+    # real clients also: list_models() -> [{"id", "context_length"}], me()
+get_llm_client(source_dict) -> LLMClient       # by source["type"]
+get_llm_client(legacy_config) -> LLMClient     # LLM_BACKEND=fake|openai_compat|llmop (tests / back-compat)
+llm_runtime.build_client(app.config, source_name_or_id=None) -> (client, source)  # what the app uses
 ```
-Config via env: `LLM_BACKEND` (openai_compat|llmop|fake), `LLM_BASE_URL`
-(resolved from `LLM_PROVIDER` preset: lmstudio → http://localhost:1234/v1 (default), ollama → http://localhost:11434/v1),
-`LLM_QUANT` (q6|q8) + `LLM_MODEL_Q6`/`LLM_MODEL_Q8`, `LLM_MODEL` (overrides), `LLM_API_KEY`. See docs/LLM_SETUP.md.
-`fake` backend returns the first category deterministically — used by tests.
+Sources are edited on `/settings` and stored in `data/llm_settings.json` (see docs/LLM_SETUP.md for the
+format). Types: `local_openai`, `llmop_profile`, `llmop_http`, `fake`. max_tokens defaults to 8192 per source;
+empty replies are retried with 16384 / 32768. Errors are `LLMError` with `kind_hint` (auth, rate, quota,
+timeout, offline, server, link_changed, trust, bad_request, unknown); `LLMConnectionError` = offline.
+The job runner stops on auth/link_changed/trust/bad_request, waits on short rate limits, retries
+offline/server twice, and never switches source unless the user clicks 「改用＜來源＞重跑」 or enabled
+auto_fallback (never for trust). Every chat attempt is logged to `llm_calls` (no content, no keys).
+`fake` returns the first category deterministically — used by tests (conftest: LLM_BACKEND=fake).
 
 ## Tag helpers (app/services/tags.py — Agent A)
 ```python

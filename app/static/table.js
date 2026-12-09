@@ -64,20 +64,37 @@
   // jobs
   const fetchPages = () => !!(document.getElementById("opt-fetch-pages") || {}).checked;
   let running = false;
+  const failHost = document.getElementById("job-failure");
   async function startJob(body, label) {
     if (running) { alert("已有工作在執行中"); return; }
     running = true;
     body.fetch_pages = fetchPages();
     setStatus(label + "：送出中…");
+    let job_id;
     try {
-      const { job_id } = await api("/api/jobs/classify", { method: "POST", body });
+      ({ job_id } = await api("/api/jobs/classify", { method: "POST", body }));
+    } catch (e) {
+      setStatus(`${label}：失敗 ${e.message}`);
+      setProgress(null);
+      running = false;
+      return;
+    }
+    await watch(job_id, label);
+  }
+  async function watch(job_id, label) {
+    running = true;
+    if (failHost) failHost.textContent = "";
+    try {
       const j = await pollJob(job_id, (j) => {
-        setStatus(`${label}：${j.status} ${j.done || 0}/${j.total || 0}`);
+        setStatus(`${label}：${j.status} ${j.done || 0}/${j.total || 0}` + (j.note ? `（${j.note}）` : ""));
         setProgress(j);
       });
       if (j.status === "done") {
         setStatus(`${label}：完成 ${j.done || 0}/${j.total || 0}，重新整理中…`);
         location.reload();
+      } else if (j.status === "failed" && j.failure && failHost) {
+        setStatus(`${label}：失敗`);
+        failHost.appendChild(jobFailureBox(j, (newId, how) => watch(newId, `${label}（${how}）`)));
       } else {
         setStatus(`${label}：${j.status}${j.error ? "（" + j.error + "）" : ""}`);
       }

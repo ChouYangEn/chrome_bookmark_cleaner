@@ -155,7 +155,8 @@ def test_api_diff_and_apply(app, client):
 def test_schema_page_and_download(client):
     r = client.get("/schema")
     assert r.status_code == 200 and "標籤定義" in r.get_data(as_text=True)
-    assert "測試 LLM 連線" in r.get_data(as_text=True)
+    html = r.get_data(as_text=True)
+    assert "前往 LLM 設定" in html and "唯讀" not in html
     r = client.get("/api/schema/download")
     assert r.status_code == 200 and "attachment" in r.headers["Content-Disposition"]
     assert json.loads(r.get_data(as_text=True))["dimensions"]

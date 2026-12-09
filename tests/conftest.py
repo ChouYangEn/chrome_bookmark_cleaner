@@ -17,6 +17,7 @@ def app(tmp_path):
         "DATABASE": str(tmp_path / "test.db"),
         "SCHEMA_PATH": str(schema),
         "LLM_BACKEND": "fake",
+        "LLM_RETRY_DELAY": 0,
     })
     yield app
 

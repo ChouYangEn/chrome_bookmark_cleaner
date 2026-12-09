@@ -37,7 +37,28 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at TEXT NOT NULL,
     finished_at TEXT
 );
+-- One row per LLM chat attempt (INTEGRATION_GUIDE 2.8). NO prompt/reply content, NO keys.
+CREATE TABLE IF NOT EXISTS llm_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    source TEXT NOT NULL,
+    seconds REAL,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    finish_reason TEXT,
+    kind_hint TEXT,
+    code TEXT,
+    ok INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_source ON llm_calls(source, id);
 """
+
+# Columns added after the first release (ALTER TABLE on old databases).
+_JOB_COLUMNS = {
+    "source": "TEXT",     # LLM source name the job used (last one, after a fallback)
+    "failure": "TEXT",    # JSON {kind_hint, code, message, source, ...} when the job stopped on an LLM error
+    "note": "TEXT",       # live status line ("等待額度 30 秒", "正在用更大的上限重試（第 2 次）")
+}
 
 
 def now_iso() -> str:
@@ -69,6 +90,10 @@ def close_db(_exc=None):
 def init_db(path: str):
     conn = connect(path)
     conn.executescript(SCHEMA_SQL)
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
+    for col, typ in _JOB_COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
     conn.commit()
     conn.close()
 

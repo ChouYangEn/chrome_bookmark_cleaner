@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}LLM 設定 - Bookmark Tagger{% endblock %}
+{% block content %}
+<div class="container settings-page">
+<div class="page-head">
+  <div>
+    <h2>LLM 設定</h2>
+    <p class="muted">設定 AI 分類要用的模型來源。存檔後立刻生效（下一個工作就用新設定），不用重開程式。</p>
+  </div>
+  <div class="row">
+    <span id="save-status" class="muted small"></span>
+    <button type="button" id="btn-save-settings" class="btn-primary">儲存設定</button>
+  </div>
+</div>
+
+<div id="settings-alerts" class="stack gap-sm"></div>
+
+<section class="card">
+  <h3 class="card-title">失敗時怎麼辦</h3>
+  <label class="block-label"><input type="checkbox" id="opt-auto-fallback"> 主要來源失敗時，<b>自動</b>改用下方標成「可當備援」的來源</label>
+  <p class="muted small" style="margin: var(--s2) 0 0;">
+    預設關閉（<b>問過才換</b>）：工作失敗時會停下來，顯示真正的原因，並讓你選「重試」或「改用＜備援來源＞重跑」，未完成的項目會保留。
+    選了自己電腦上的模型，多半就是不想把書籤送到別的地方，所以不會默默換來源。加密的信任錯誤（簽章、指紋）一律不自動換。
+  </p>
+</section>
+
+<div class="row src-toolbar">
+  <h3 style="margin:0;">來源</h3>
+  <span class="muted small">清單順序＝備援順序</span>
+  <span class="spacer"></span>
+  <button type="button" class="btn-sm" data-add="llmop_profile">＋ LLMOP 設定檔（建議）</button>
+  <button type="button" class="btn-sm" data-add="local_openai">＋ 本機 LM Studio／Ollama</button>
+  <button type="button" class="btn-sm" data-add="llmop_http">＋ LLMOP 閘道（明文 HTTP）</button>
+</div>
+
+<div id="sources" class="stack"></div>
+
+<p class="muted small" id="settings-path"></p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='settings.js') }}"></script>
+{% endblock %}

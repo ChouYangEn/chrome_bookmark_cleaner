@@ -156,10 +156,14 @@
     const j = await pollJob(jobId, (j) => {
       prog.max = Math.max(j.total || 0, 1);
       prog.value = j.done || 0;
-      text.textContent = ` ${statusName[j.status] || j.status} ${j.done || 0}/${j.total || 0}` + (j.error ? `（${j.error.split("\n")[0]}）` : "");
+      text.textContent = ` ${statusName[j.status] || j.status} ${j.done || 0}/${j.total || 0}` +
+        (j.note ? `（${j.note}）` : (j.error && !j.failure ? `（${j.error.split("\n")[0]}）` : ""));
       text.title = j.error || "";
     });
     cancelBtn.remove();
+    if (j.status === "failed" && j.failure) {
+      row.after(jobFailureBox(j, (newId, how) => watchJob(newId, `${label}（${how}）`)));
+    }
     await renderSummary();
     return j;
   }
@@ -269,15 +273,5 @@
     };
     rd.readAsText(f, "utf-8");
   });
-  $("#btn-llm-test").addEventListener("click", async () => {
-    const out = $("#llm-result");
-    out.textContent = "測試中…";
-    try {
-      const r = await api("/api/llm/test");
-      out.textContent = r.ok ? `連線成功 ✓ 回覆：${r.reply}` : `失敗：${r.error}`;
-      out.style.color = r.ok ? "var(--ok)" : "var(--danger)";
-    } catch (e) { out.textContent = "失敗：" + e.message; out.style.color = "var(--danger)"; }
-  });
-
   load().catch((e) => msg("載入失敗：" + e.message, false));
 })();

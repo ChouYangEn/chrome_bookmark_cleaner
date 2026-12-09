@@ -7,3 +7,5 @@ data/uploads/
 .pytest_cache/
 *.zip
 .env
+data/llm_settings.json
+data/llm_settings.json.tmp
