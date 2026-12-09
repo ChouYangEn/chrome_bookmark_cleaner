@@ -1,0 +1,72 @@
+{
+   "checksum": "0123456789abcdef",
+   "roots": {
+      "bookmark_bar": {
+         "children": [ {
+            "children": [ {
+               "date_added": "13345000000000000",
+               "date_last_used": "0",
+               "date_modified": "0",
+               "guid": "a1",
+               "id": "5",
+               "name": "Hugging Face",
+               "type": "url",
+               "url": "https://huggingface.co/"
+            } ],
+            "date_added": "13345000000000000",
+            "date_modified": "13345000000000000",
+            "guid": "f1",
+            "id": "4",
+            "name": "AI",
+            "type": "folder"
+         }, {
+            "date_added": "13300000000000000",
+            "date_modified": "13300000500000000",
+            "guid": "a2",
+            "id": "6",
+            "name": "YouTube",
+            "type": "url",
+            "url": "https://www.youtube.com/"
+         }, {
+            "date_added": "0",
+            "guid": "a3",
+            "id": "7",
+            "name": "Settings",
+            "type": "url",
+            "url": "chrome://settings/"
+         } ],
+         "date_added": "13300000000000000",
+         "date_modified": "0",
+         "guid": "root1",
+         "id": "1",
+         "name": "書籤列",
+         "type": "folder"
+      },
+      "other": {
+         "children": [ {
+            "date_added": "0",
+            "guid": "a4",
+            "id": "8",
+            "name": "Example",
+            "type": "url",
+            "url": "http://example.com/"
+         } ],
+         "date_added": "13300000000000000",
+         "date_modified": "0",
+         "guid": "root2",
+         "id": "2",
+         "name": "其他書籤",
+         "type": "folder"
+      },
+      "synced": {
+         "children": [ ],
+         "date_added": "13300000000000000",
+         "date_modified": "0",
+         "guid": "root3",
+         "id": "3",
+         "name": "行動裝置書籤",
+         "type": "folder"
+      }
+   },
+   "version": 1
+}

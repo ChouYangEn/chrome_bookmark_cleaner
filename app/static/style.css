@@ -8,3 +8,20 @@ th, td { border: 1px solid #ccc; padding: 3px 6px; vertical-align: top; }
 th { background: #f0f0f0; position: sticky; top: 0; }
 .muted { color: #888; }
 .ai { color: #06c; } .manual { color: #080; font-weight: 600; }
+
+/* --- table / import (Agent A) --- */
+.filters, .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.toolbar { padding: 6px; background: #f7f7f7; border: 1px solid #ddd; }
+.pager { margin: 6px 0; display: flex; gap: 10px; }
+.table-wrap { overflow-x: auto; }
+.bm-table td.url-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #666; }
+.bm-table td.title-cell { max-width: 320px; }
+.bm-table th.dim-th { min-width: 140px; font-weight: normal; text-align: left; }
+.bm-table th a { color: inherit; text-decoration: none; }
+.small { font-size: 12px; } .nowrap { white-space: nowrap; }
+.dim-actions button { margin-top: 2px; }
+select.ai, summary.ai { color: #06c; } select.manual, summary.manual { color: #080; font-weight: 600; }
+td.tag-cell.ai { background: #f2f7ff; } td.tag-cell.manual { background: #f2fff2; }
+details.multi-edit summary { cursor: pointer; }
+.stale { color: #a00; }
+button.danger { background: #c33; color: #fff; border: 1px solid #a00; }

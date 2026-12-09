@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}匯入書籤 - Bookmark Tagger{% endblock %}
+{% block content %}
+<h2>匯入書籤</h2>
+<p class="muted">支援 Chrome / Google「匯出書籤」產生的 HTML（Netscape 格式），或 Chrome 設定檔中的 <code>Bookmarks</code> JSON 檔
+（Windows：<code>%LOCALAPPDATA%\Google\Chrome\User Data\Default\Bookmarks</code>；macOS：<code>~/Library/Application Support/Google/Chrome/Default/Bookmarks</code>）。
+同一帳號下重複的網址會自動略過。</p>
+
+<form method="post" action="{{ url_for('importer.import_submit') }}" enctype="multipart/form-data" class="import-form">
+  <p><label>帳號 / 來源標籤：
+    <input type="text" name="account" list="account-list" placeholder="例如 me@gmail.com" size="30"></label>
+    <datalist id="account-list">{% for a in accounts %}<option value="{{ a.account }}">{% endfor %}</datalist>
+  </p>
+  <p><label>書籤檔案（可多選）：<input type="file" name="files" multiple accept=".html,.htm,.json,*"></label></p>
+  <p><label>或直接貼上 HTML / JSON 內容：<br>
+    <textarea name="raw" rows="8" cols="100" placeholder="<!DOCTYPE NETSCAPE-Bookmark-file-1> ... 或 { &quot;roots&quot;: ... }"></textarea></label></p>
+  <p><button type="submit">匯入</button></p>
+</form>
+
+<h3>目前資料</h3>
+<p>共 {{ total }} 筆書籤。</p>
+{% if accounts %}
+<table>
+  <tr><th>帳號</th><th>筆數</th></tr>
+  {% for a in accounts %}<tr><td>{{ a.account or '(未指定)' }}</td><td>{{ a.n }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+<h3>危險區</h3>
+<form method="post" action="{{ url_for('importer.clear_all') }}"
+      onsubmit="return confirm('確定要清空所有書籤與標籤嗎？此動作無法復原。');">
+  <button type="submit" class="danger">清空所有資料</button>
+</form>
+{% endblock %}

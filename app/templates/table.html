@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}書籤表格 - Bookmark Tagger{% endblock %}
+{% macro sort_th(col, label) -%}
+  {%- set active = p.sort == col -%}
+  {%- set nd = 'desc' if active and p.dir == 'asc' else 'asc' -%}
+  <th><a href="{{ url_with(sort=col, dir=nd, page=None) }}">{{ label }}{% if active %} {{ '▲' if p.dir == 'asc' else '▼' }}{% endif %}</a></th>
+{%- endmacro %}
+{% block content %}
+{% if grand_total == 0 %}
+  <p>目前沒有書籤。請先到 <a href="/import">匯入</a> 頁面上傳 Chrome / Google 匯出的書籤檔。</p>
+{% endif %}
+
+<form method="get" action="/" class="filters" id="filter-form">
+  <input type="search" name="q" value="{{ p.q }}" placeholder="搜尋名稱 / 網址 / 資料夾" size="28">
+  <label>帳號
+    <select name="account">
+      <option value="">全部</option>
+      {% for a in accounts %}{% set av = a if a else EMPTY_ACCOUNT %}<option value="{{ av }}" {% if args.get('account') == av %}selected{% endif %}>{{ a or '(未指定)' }}</option>{% endfor %}
+    </select></label>
+  <label>資料夾 <input type="text" name="folder" value="{{ p.folder }}" list="folder-list" size="24" placeholder="含子資料夾"></label>
+  <datalist id="folder-list">{% for f in folders %}<option value="{{ f }}">{% endfor %}</datalist>
+  {% for d in schema.dimensions %}
+  <label>{{ d.key }}
+    <select name="f_{{ d.key }}">
+      <option value="">全部</option>
+      <option value="{{ UNTAGGED }}" {% if p.dim_filters.get(d.key) == UNTAGGED %}selected{% endif %}>(未標記)</option>
+      {% for c in d.categories %}<option value="{{ c.name }}" {% if p.dim_filters.get(d.key) == c.name %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select></label>
+  {% endfor %}
+  <label>每頁
+    <select name="page_size">{% for s in page_sizes %}<option value="{{ s }}" {% if s == p.page_size %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+  <input type="hidden" name="sort" value="{{ p.sort }}"><input type="hidden" name="dir" value="{{ p.dir }}">
+  <button type="submit">篩選</button> <a href="/">清除篩選</a>
+</form>
+
+<div class="toolbar">
+  <button type="button" id="btn-ai-missing">AI 分類全部空白欄位</button>
+  <button type="button" id="btn-ai-selected">對勾選列執行 AI</button>
+  <label><input type="checkbox" id="opt-fetch-pages"> 抓取網頁標題/描述 (較慢)</label>
+  <button type="button" id="btn-delete" class="danger">刪除勾選書籤</button>
+  <span id="job-status" class="muted"></span>
+</div>
+
+<p class="muted">共 {{ total }} 筆{% if total != grand_total %}（全部 {{ grand_total }} 筆）{% endif %}，第 {{ p.page }} / {{ pages }} 頁。
+  藍色 = AI 標記，綠色粗體 = 手動標記；滑鼠停留可看信心值。</p>
+
+{% macro pager() %}
+<div class="pager">
+  {% if p.page > 1 %}<a href="{{ url_with(page=1) }}">« 第一頁</a> <a href="{{ url_with(page=p.page-1) }}">‹ 上一頁</a>{% endif %}
+  <span>第 {{ p.page }} / {{ pages }} 頁</span>
+  {% if p.page < pages %}<a href="{{ url_with(page=p.page+1) }}">下一頁 ›</a> <a href="{{ url_with(page=pages) }}">最後一頁 »</a>{% endif %}
+</div>
+{% endmacro %}
+{{ pager() }}
+
+<div class="table-wrap">
+<table id="bm-table" class="bm-table">
+  <thead><tr>
+    <th><input type="checkbox" id="chk-all" title="全選本頁"></th>
+    {{ sort_th('id', '#') }}
+    {{ sort_th('title', '名稱') }}
+    {{ sort_th('url', '網址') }}
+    {{ sort_th('folder', '資料夾') }}
+    {{ sort_th('account', '帳號') }}
+    {% if has_time %}{{ sort_th('added_at', '加入時間') }}{% endif %}
+    {% for d in schema.dimensions %}
+    <th class="dim-th" data-dim="{{ d.key }}">
+      <div>{{ d.question }}</div>
+      <div class="muted small">{{ d.key }}{% if d.multi %} (多選){% endif %}</div>
+      <div class="dim-actions">
+        <button type="button" class="btn-rerun small" data-dim="{{ d.key }}" title="對所有書籤重新執行此欄位（不覆寫手動標記）">重新執行此欄</button>
+        <button type="button" class="btn-fill small" data-dim="{{ d.key }}">補齊空白</button>
+      </div>
+    </th>
+    {% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr data-id="{{ r.id }}">
+    <td><input type="checkbox" class="row-chk" value="{{ r.id }}"></td>
+    <td>{{ r.id }}</td>
+    <td class="title-cell"><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title or r.url }}</a></td>
+    <td class="url-cell" title="{{ r.url }}">{{ r.url }}</td>
+    <td>{{ r.folder or '' }}</td>
+    <td>{{ r.account or '' }}</td>
+    {% if has_time %}<td class="small nowrap">{{ (r.added_at or '')[:10] }}</td>{% endif %}
+    {% for d in schema.dimensions %}
+      {% set t = r.tags.get(d.key) %}
+      {% set cls = t.source if t else '' %}
+      {% set tip = ('來源：' ~ ('AI' if t.source == 'ai' else '手動') ~ ((' · 信心 %.2f' % t.confidence) if t.confidence is not none else '')) if t else '未標記' %}
+      <td class="tag-cell {{ cls }}" data-dim="{{ d.key }}" title="{{ tip }}">
+      {% if d.multi %}
+        {% set vals = t['values'] if t else [] %}
+        <details class="multi-edit">
+          <summary class="{{ cls }}">{{ vals | join('、') if vals else '—' }}</summary>
+          {% for c in d.categories %}
+          <label class="nowrap"><input type="checkbox" class="multi-chk" value="{{ c.name }}" {% if c.name in vals %}checked{% endif %}> {{ c.name }}</label><br>
+          {% endfor %}
+          {% for v in vals if v not in d.categories | map(attribute='name') | list %}
+          <label class="nowrap stale"><input type="checkbox" class="multi-chk" value="{{ v }}" checked disabled> {{ v }} (已不在定義中)</label><br>
+          {% endfor %}
+        </details>
+      {% else %}
+        {% set cur = t.value if t else '' %}
+        <select class="tag-select {{ cls }}">
+          <option value=""></option>
+          {% for c in d.categories %}<option value="{{ c.name }}" {% if c.name == cur %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+          {% if cur and cur not in d.categories | map(attribute='name') | list %}<option value="{{ cur }}" selected disabled>{{ cur }} (已不在定義中)</option>{% endif %}
+        </select>
+      {% endif %}
+      </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ pager() }}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='table.js') }}"></script>{% endblock %}
