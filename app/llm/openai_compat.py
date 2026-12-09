@@ -90,3 +90,19 @@ class OpenAICompatClient:
             return None
         return vecs
 
+    def list_models(self):
+        """GET {base}/models -> list of {"id", ...} dicts (raises LLMError on failure)."""
+        url = f"{self.base_url}/models"
+        try:
+            r = requests.get(url, headers=self._headers(), timeout=min(self.timeout, 15))
+        except requests.exceptions.ConnectionError as e:
+            raise LLMConnectionError(f"無法連線到 LLM 伺服器 {self.base_url}: {e}") from e
+        except requests.exceptions.RequestException as e:
+            raise LLMError(f"LLM 請求失敗: {e}") from e
+        if r.status_code >= 400:
+            raise LLMError(f"列出模型失敗 HTTP {r.status_code}: {self._err_detail(r)}")
+        try:
+            data = r.json().get("data") or []
+        except (ValueError, AttributeError) as e:
+            raise LLMError(f"無法解析模型清單: {(r.text or '')[:300]}") from e
+        return [m for m in data if isinstance(m, dict) and m.get("id")]

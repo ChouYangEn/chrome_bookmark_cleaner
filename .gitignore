@@ -6,3 +6,4 @@ data/*.db-*
 data/uploads/
 .pytest_cache/
 *.zip
+.env
