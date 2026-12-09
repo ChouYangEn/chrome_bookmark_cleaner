@@ -6,12 +6,21 @@
   <th><a href="{{ url_with(sort=col, dir=nd, page=None) }}">{{ label }}{% if active %} {{ '▲' if p.dir == 'asc' else '▼' }}{% endif %}</a></th>
 {%- endmacro %}
 {% block content %}
+<div class="page-head">
+  <div>
+    <h2>書籤表格</h2>
+    <p class="muted">每一列是一筆書籤，右側欄位來自標籤定義；下拉即可手動修改標籤。</p>
+  </div>
+</div>
 {% if grand_total == 0 %}
-  <p>目前沒有書籤。請先到 <a href="/import">匯入</a> 頁面上傳 Chrome / Google 匯出的書籤檔。</p>
+  <div class="empty-state"><p>目前沒有書籤。請先到 <a href="/import">匯入</a> 頁面上傳 Chrome / Google 匯出的書籤檔。</p></div>
 {% endif %}
 
+<div class="card filter-card">
 <form method="get" action="/" class="filters" id="filter-form">
-  <input type="search" name="q" value="{{ p.q }}" placeholder="搜尋名稱 / 網址 / 資料夾" size="28">
+  <label class="search-box">搜尋
+    <input type="search" name="q" value="{{ p.q }}" placeholder="搜尋名稱 / 網址 / 資料夾" size="28">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></label>
   <label>帳號
     <select name="account">
       <option value="">全部</option>
@@ -30,28 +39,35 @@
   <label>每頁
     <select name="page_size">{% for s in page_sizes %}<option value="{{ s }}" {% if s == p.page_size %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
   <input type="hidden" name="sort" value="{{ p.sort }}"><input type="hidden" name="dir" value="{{ p.dir }}">
-  <button type="submit">篩選</button> <a href="/">清除篩選</a>
+  <div class="filter-actions">
+    <button type="submit" class="btn-primary">篩選</button>
+    <a href="/" class="btn btn-ghost">清除篩選</a>
+  </div>
 </form>
-
-<div class="toolbar">
-  <button type="button" id="btn-ai-missing">AI 分類全部空白欄位</button>
-  <button type="button" id="btn-ai-selected">對勾選列執行 AI</button>
-  <label><input type="checkbox" id="opt-fetch-pages"> 抓取網頁標題/描述 (較慢)</label>
-  <button type="button" id="btn-delete" class="danger">刪除勾選書籤</button>
-  <span id="job-status" class="muted"></span>
 </div>
 
-<p class="muted">共 {{ total }} 筆{% if total != grand_total %}（全部 {{ grand_total }} 筆）{% endif %}，第 {{ p.page }} / {{ pages }} 頁。
-  藍色 = AI 標記，綠色粗體 = 手動標記；滑鼠停留可看信心值。</p>
+<div class="toolbar">
+  <button type="button" id="btn-ai-missing" class="btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>AI 分類全部空白欄位</button>
+  <button type="button" id="btn-ai-selected">對勾選列執行 AI</button>
+  <label><input type="checkbox" id="opt-fetch-pages"> 抓取網頁標題/描述 (較慢)</label>
+  <span class="job-box"><progress id="job-progress" max="1" value="0" hidden></progress><span id="job-status" class="muted"></span></span>
+  <span class="spacer"></span>
+  <button type="button" id="btn-delete" class="danger">刪除勾選書籤</button>
+</div>
 
 {% macro pager() %}
 <div class="pager">
   {% if p.page > 1 %}<a href="{{ url_with(page=1) }}">« 第一頁</a> <a href="{{ url_with(page=p.page-1) }}">‹ 上一頁</a>{% endif %}
-  <span>第 {{ p.page }} / {{ pages }} 頁</span>
+  <span class="pager-info">第 {{ p.page }} / {{ pages }} 頁</span>
   {% if p.page < pages %}<a href="{{ url_with(page=p.page+1) }}">下一頁 ›</a> <a href="{{ url_with(page=pages) }}">最後一頁 »</a>{% endif %}
 </div>
 {% endmacro %}
-{{ pager() }}
+
+<div class="table-meta">
+  <p class="muted">共 <b>{{ total }}</b> 筆{% if total != grand_total %}（全部 {{ grand_total }} 筆）{% endif %}，第 {{ p.page }} / {{ pages }} 頁。</p>
+  <span class="legend"><span class="badge badge-ai">AI 標記</span><span class="badge badge-manual">手動標記</span>滑鼠停留可看信心值</span>
+  {{ pager() }}
+</div>
 
 <div class="table-wrap">
 <table id="bm-table" class="bm-table">
@@ -65,7 +81,7 @@
     {% if has_time %}{{ sort_th('added_at', '加入時間') }}{% endif %}
     {% for d in schema.dimensions %}
     <th class="dim-th" data-dim="{{ d.key }}">
-      <div>{{ d.question }}</div>
+      <div class="dim-q">{{ d.question }}</div>
       <div class="muted small">{{ d.key }}{% if d.multi %} (多選){% endif %}</div>
       <div class="dim-actions">
         <button type="button" class="btn-rerun small" data-dim="{{ d.key }}" title="對所有書籤重新執行此欄位（不覆寫手動標記）">重新執行此欄</button>
@@ -79,9 +95,9 @@
   <tr data-id="{{ r.id }}">
     <td><input type="checkbox" class="row-chk" value="{{ r.id }}"></td>
     <td>{{ r.id }}</td>
-    <td class="title-cell"><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title or r.url }}</a></td>
+    <td class="title-cell" title="{{ r.title or r.url }}"><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title or r.url }}</a></td>
     <td class="url-cell" title="{{ r.url }}">{{ r.url }}</td>
-    <td>{{ r.folder or '' }}</td>
+    <td class="folder-cell" title="{{ r.folder or '' }}">{{ r.folder or '' }}</td>
     <td>{{ r.account or '' }}</td>
     {% if has_time %}<td class="small nowrap">{{ (r.added_at or '')[:10] }}</td>{% endif %}
     {% for d in schema.dimensions %}

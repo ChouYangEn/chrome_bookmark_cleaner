@@ -2,19 +2,36 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Bookmark Tagger{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 {% block head %}{% endblock %}
 </head>
 <body>
-<nav>
-  <b>Bookmark Tagger</b>
-  <a href="/">表格</a>
-  <a href="/import">匯入</a>
-  <a href="/schema">標籤定義</a>
-  <a href="/clusters">分群顯示</a>
+{%- set nav_items = [
+  ('/', '表格', 'M3 5h18M3 12h18M3 19h18M9 5v14'),
+  ('/import', '匯入', 'M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2'),
+  ('/schema', '標籤定義', 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01'),
+  ('/clusters', '分群顯示', 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM16.5 14a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z'),
+  ('/export', '匯出 / 回匯', 'M4 12h12m0 0-4-4m4 4-4 4M20 4v16'),
+] %}
+<nav class="topnav">
+  <a class="brand" href="/">
+    <span class="brand-mark"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1z"/></svg></span>
+    Bookmark Tagger
+  </a>
+  <div class="nav-links">
+    {%- for href, label, icon in nav_items %}
+    {%- set is_active = (request.path == '/') if href == '/' else request.path.startswith(href) %}
+    <a href="{{ href }}"{% if is_active %} class="active" aria-current="page"{% endif %}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ label }}</a>
+    {%- endfor %}
+  </div>
 </nav>
-{% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}{% endwith %}
+{% with msgs = get_flashed_messages() %}{% if msgs %}
+<div class="flashes">
+  {% for m in msgs %}<div class="alert flash-msg" role="status"><div class="alert-body">{{ m }}</div><button type="button" class="alert-close" aria-label="關閉" onclick="this.parentElement.remove()">×</button></div>{% endfor %}
+</div>
+{% endif %}{% endwith %}
 <main>{% block content %}{% endblock %}</main>
 <script src="{{ url_for('static', filename='common.js') }}"></script>
 {% block scripts %}{% endblock %}

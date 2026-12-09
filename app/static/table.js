@@ -2,6 +2,14 @@
 (function () {
   const statusEl = document.getElementById("job-status");
   const setStatus = (t) => { if (statusEl) statusEl.textContent = t; };
+  const progEl = document.getElementById("job-progress");
+  const setProgress = (j) => {
+    if (!progEl) return;
+    if (!j) { progEl.hidden = true; return; }
+    progEl.hidden = false;
+    progEl.max = Math.max(j.total || 0, 1);
+    progEl.value = j.done || 0;
+  };
 
   function applySource(td, tag) {
     td.classList.remove("ai", "manual");
@@ -65,6 +73,7 @@
       const { job_id } = await api("/api/jobs/classify", { method: "POST", body });
       const j = await pollJob(job_id, (j) => {
         setStatus(`${label}：${j.status} ${j.done || 0}/${j.total || 0}`);
+        setProgress(j);
       });
       if (j.status === "done") {
         setStatus(`${label}：完成 ${j.done || 0}/${j.total || 0}，重新整理中…`);
@@ -74,6 +83,7 @@
       }
     } catch (e) {
       setStatus(`${label}：失敗 ${e.message}`);
+      setProgress(null);
     } finally {
       running = false;
     }

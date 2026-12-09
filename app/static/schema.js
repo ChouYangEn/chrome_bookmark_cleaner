@@ -68,7 +68,7 @@
         el("label", {}, el("input", { type: "checkbox", class: "d-multi", checked: !!d.multi }), " 可複選"),
         el("label", {}, "權重"),
         el("input", { type: "number", step: "0.1", class: "d-weight", value: d.weight ?? 1.0, style: "width:70px" }),
-        el("button", { type: "button", title: "刪除此欄位", onclick: () => {
+        el("button", { type: "button", class: "btn-sm btn-outline-danger", title: "刪除此欄位", onclick: () => {
           if (confirm(`確定要從定義中移除欄位「${d.question || d.key || ""}」嗎？（儲存時會再詢問是否刪除資料）`)) { card.remove(); formToJSON(); }
         } }, "刪除欄位")),
       el("div", { class: "row" }, el("label", {}, "問句"),
@@ -78,7 +78,7 @@
       el("table", { class: "cat-table", style: "width:100%" },
         el("thead", {}, el("tr", {}, el("th", { style: "width:35%" }, "分類"), el("th", {}, "判斷標準"), el("th", {}, ""))),
         tbody),
-      el("button", { type: "button", onclick: () => { tbody.appendChild(catRow()); } }, "＋ 新增分類"));
+      el("button", { type: "button", class: "btn-sm", onclick: () => { tbody.appendChild(catRow()); } }, "＋ 新增分類"));
     // keep unknown fields of the dimension
     card._extra = Object.fromEntries(Object.entries(d).filter(([k]) =>
       !["key", "question", "description", "multi", "weight", "categories"].includes(k)));
@@ -147,10 +147,10 @@
   async function watchJob(jobId, label) {
     const prog = el("progress", { max: 1, value: 0 });
     const text = el("span", {}, " 排隊中…");
-    const cancelBtn = el("button", { type: "button", onclick: async () => {
+    const cancelBtn = el("button", { type: "button", class: "btn-sm", onclick: async () => {
       try { await api(`/api/jobs/${jobId}/cancel`, { method: "POST" }); } catch (e) { msg(e.message, false); }
     } }, "取消");
-    const row = el("div", { class: "job" }, `${label}：`, prog, text, " ", cancelBtn);
+    const row = el("div", { class: "job" }, el("b", {}, label), prog, text, " ", cancelBtn);
     $("#jobs").appendChild(row);
     const statusName = { queued: "排隊中", running: "執行中", done: "完成", failed: "失敗", cancelled: "已取消" };
     const j = await pollJob(jobId, (j) => {
@@ -275,8 +275,8 @@
     try {
       const r = await api("/api/llm/test");
       out.textContent = r.ok ? `連線成功 ✓ 回覆：${r.reply}` : `失敗：${r.error}`;
-      out.style.color = r.ok ? "#080" : "#c00";
-    } catch (e) { out.textContent = "失敗：" + e.message; out.style.color = "#c00"; }
+      out.style.color = r.ok ? "var(--ok)" : "var(--danger)";
+    } catch (e) { out.textContent = "失敗：" + e.message; out.style.color = "var(--danger)"; }
   });
 
   load().catch((e) => msg("載入失敗：" + e.message, false));

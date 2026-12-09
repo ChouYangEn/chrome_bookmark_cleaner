@@ -1,113 +1,127 @@
 {% extends "base.html" %}
 {% block title %}分群顯示 - Bookmark Tagger{% endblock %}
-{% block head %}
-<style>
-.cl-controls { background: #f6f6f6; border: 1px solid #ddd; padding: 8px; margin-bottom: 10px; }
-.cl-controls fieldset { display: inline-block; vertical-align: top; border: 1px solid #ccc; margin: 0 6px 6px 0; }
-.cl-controls input[type=number] { width: 4.5em; }
-.cl-stats span { margin-right: 14px; }
-.cl-top { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; margin: 8px 0; }
-.cl-scatter svg { border: 1px solid #ddd; background: #fff; }
-.cl-legend { list-style: none; padding: 0; margin: 0; max-height: 300px; overflow: auto; }
-.cl-legend li { margin: 2px 0; }
-.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
-.cl-body { display: flex; gap: 16px; align-items: flex-start; }
-.cl-folders { width: 290px; flex: none; }
-.cl-folders ul { list-style: none; padding-left: 0; margin: 0; }
-.cl-folders ul ul { padding-left: 18px; }
-.cl-folders li a { display: block; padding: 3px 4px; text-decoration: none; color: #124; border-radius: 3px; }
-.cl-folders li a.sel { background: #dbe9fb; font-weight: 600; }
-.cl-folders .cnt { color: #777; float: right; }
-.cl-content { flex: 1; min-width: 0; }
-.cl-item { border-bottom: 1px solid #eee; padding: 5px 0; }
-.cl-item .url { color: #070; font-size: 12px; word-break: break-all; }
-.cl-item .meta { color: #777; font-size: 12px; }
-.chip { display: inline-block; background: #eef; border: 1px solid #ccd; border-radius: 9px; padding: 0 6px; margin: 1px 2px 0 0; font-size: 12px; }
-.chip.manual { background: #efe; border-color: #aca; font-weight: normal; }
-.pager a, .pager b { margin-right: 6px; }
-.summary { font-size: 12px; color: #555; margin: 4px 0 8px; }
-</style>
-{% endblock %}
 {% block content %}
-<h2>分群顯示</h2>
+<div class="page-head">
+  <div>
+    <h2>分群顯示</h2>
+    <p class="muted">依標籤向量 → PCA → 分群，自動整理成少量資料夾；可勾選群組匯出成書籤檔再匯回瀏覽器。</p>
+  </div>
+</div>
 
-<form class="cl-controls" method="get" action="/clusters">
+<form class="card cl-controls" method="get" action="/clusters">
   <input type="hidden" name="go" value="1">
   <fieldset><legend>分群</legend>
-    群數 k <input type="number" name="k" min="1" max="50" value="{{ params.k or '' }}" placeholder="自動">
-    方法 <select name="method">
+    <div class="kv-line"><span>群數 k</span><input type="number" name="k" min="1" max="50" value="{{ params.k or '' }}" placeholder="自動"></div>
+    <div class="kv-line"><span>方法</span><select name="method">
       {% for key, label in methods.items() %}<option value="{{ key }}" {{ 'selected' if params.method == key }}>{{ label }}</option>{% endfor %}
-    </select><br>
+    </select></div>
     <label><input type="checkbox" name="hier" value="1" {{ 'checked' if params.hierarchy }}> 大群組再分子資料夾</label>
   </fieldset>
-  <fieldset><legend>使用的標籤欄位（權重）</legend>
+  <fieldset class="dims"><legend>使用的標籤欄位（權重）</legend>
     {% for d in schema.dimensions %}
-      <label title="{{ d.question }}"><input type="checkbox" name="dim" value="{{ d.key }}" {{ 'checked' if d.key in params.dims }}> {{ d.question }}</label>
-      <input type="number" step="0.1" min="0" name="w_{{ d.key }}" value="{{ params.weights.get(d.key, d.weight) }}"><br>
+      <div class="dim-line">
+        <label title="{{ d.question }}"><input type="checkbox" name="dim" value="{{ d.key }}" {{ 'checked' if d.key in params.dims }}> {{ d.question }}</label>
+        <input type="number" step="0.1" min="0" name="w_{{ d.key }}" value="{{ params.weights.get(d.key, d.weight) }}" title="權重">
+      </div>
     {% else %}<span class="muted">尚未定義任何標籤欄位</span>{% endfor %}
   </fieldset>
   <fieldset><legend>其他特徵</legend>
-    <label><input type="checkbox" name="folder" value="1" {{ 'checked' if params.include_folder }}> 包含原始資料夾</label><br>
+    <label><input type="checkbox" name="folder" value="1" {{ 'checked' if params.include_folder }}> 包含原始資料夾</label>
     <label><input type="checkbox" name="emb" value="1" {{ 'checked' if params.use_embeddings }}> 使用 LLM embedding（標題+網址）</label>
   </fieldset>
   <fieldset><legend>顯示</legend>
-    排序 <select name="sort">
+    <div class="kv-line"><span>排序</span><select name="sort">
       {% for key, label in sorts.items() %}<option value="{{ key }}" {{ 'selected' if opts.sort == key }}>{{ label }}</option>{% endfor %}
-    </select><br>
-    帳號 <select name="account"><option value="">全部</option>
+    </select></div>
+    <div class="kv-line"><span>帳號</span><select name="account"><option value="">全部</option>
       {% for a in accounts %}<option value="{{ a }}" {{ 'selected' if params.account == a }}>{{ a }}</option>{% endfor %}
-    </select>
+    </select></div>
   </fieldset>
-  <div><button type="submit">重新分群</button>
-    <a href="/clusters">重設</a> |
-    匯出：<a href="/clusters/export.html?{{ export_qs }}">書籤 HTML（可匯入 Chrome）</a> ·
-    <a href="/clusters/export.json?{{ export_qs }}">JSON</a> ·
-    <a href="/api/clusters?{{ export_qs }}">API</a>
+  <div class="actions">
+    <button type="submit" class="btn-primary">重新分群</button>
+    <a href="/clusters" class="btn btn-ghost">重設</a>
   </div>
 </form>
 
 <div class="cl-stats">
-  <span>書籤數：<b>{{ stats.n }}</b></span>
-  <span>參與分群：<b>{{ stats.n_clustered }}</b></span>
-  <span>未分類：<b>{{ stats.n_uncategorized }}</b></span>
-  <span>群數 k：<b>{{ stats.k }}</b>{% if stats.auto_k %}（自動）{% endif %}</span>
-  <span>輪廓係數：<b>{{ '%.3f'|format(stats.silhouette) if stats.silhouette is not none else '—' }}</b></span>
-  <span>PCA 解釋變異：<b>{{ '%.1f%%'|format(stats.explained_variance * 100) if stats.explained_variance is not none else '—' }}</b></span>
-  <span>特徵數：{{ stats.n_features }}{% if stats.embeddings %}（含 embedding）{% endif %}</span>
-  {% for n in stats.notes %}<div class="flash">{{ n }}</div>{% endfor %}
+  <div class="stat"><div class="label">書籤數</div><div class="value">{{ stats.n }}</div></div>
+  <div class="stat"><div class="label">參與分群</div><div class="value">{{ stats.n_clustered }}</div></div>
+  <div class="stat"><div class="label">未分類</div><div class="value">{{ stats.n_uncategorized }}</div></div>
+  <div class="stat"><div class="label">群數 k</div><div class="value">{{ stats.k }}{% if stats.auto_k %} <small>自動</small>{% endif %}</div></div>
+  <div class="stat"><div class="label">輪廓係數</div><div class="value">{{ '%.3f'|format(stats.silhouette) if stats.silhouette is not none else '—' }}</div></div>
+  <div class="stat"><div class="label">PCA 解釋變異</div><div class="value">{{ '%.1f%%'|format(stats.explained_variance * 100) if stats.explained_variance is not none else '—' }}</div></div>
+  <div class="stat"><div class="label">特徵數</div><div class="value">{{ stats.n_features }}{% if stats.embeddings %} <small>含 embedding</small>{% endif %}</div></div>
 </div>
+{% if stats.notes %}<div class="cl-notes">{% for n in stats.notes %}<div class="alert alert-warn">{{ n }}</div>{% endfor %}</div>{% endif %}
 
-{% if scatter %}
-<div class="cl-top">
-  <div class="cl-scatter">
-    <svg width="{{ scatter.w }}" height="{{ scatter.h }}" viewBox="0 0 {{ scatter.w }} {{ scatter.h }}" role="img" aria-label="PCA 2D 散佈圖">
-      {% for p in scatter.points %}<circle cx="{{ p.cx }}" cy="{{ p.cy }}" r="4" fill="{{ p.color }}" stroke="#fff" stroke-width="1" opacity="{{ '0.25' if p.dim else '0.9' }}"><title>{{ p.title }}</title></circle>
-      {% endfor %}
-    </svg>
-    <div class="muted">PCA 前兩個主成分（滑鼠移到點上看標題）</div>
+{# ---- export: GET /clusters/export.html with every current clustering param + sel=<folder id> ---- #}
+<form id="cl-export-form" class="card export-panel" method="get" action="/clusters/export.html">
+  {% for k, v in request.args.items(multi=True) if k not in ('f', 'page', 'sel', 'root', 'flat', 'inc_unclassified') %}
+  <input type="hidden" name="{{ k }}" value="{{ v }}">
+  {% endfor %}
+  <h3 class="card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>匯出為書籤檔 <span class="muted">（勾選左側資料夾清單中的群組；未勾選＝全部）</span></h3>
+  <div class="form-row">
+    <label class="field">外層資料夾名稱
+      <input type="text" name="root" placeholder="例如：整理後的書籤" size="22"></label>
+    <label class="opt"><input type="checkbox" name="flat" value="1"> 不要外層資料夾</label>
+    <label class="opt"><input type="checkbox" name="inc_unclassified" value="1"> 包含未分類</label>
+    <span class="spacer"></span>
+    <span id="export-sel-count" class="badge badge-accent">已勾選 0 個群組</span>
+    <button type="submit" class="btn-primary" id="btn-export-selected">匯出勾選的群組為書籤檔 (Chrome / Firefox)</button>
+    <button type="submit" id="btn-export-all">匯出全部</button>
   </div>
-  <ul class="cl-legend">
-    {% for l in scatter.legend %}<li><a href="{{ l.href }}"><span class="sw" style="background: {{ l.color }}"></span>{{ l.name }}</a> <span class="muted">({{ l.count }})</span></li>{% endfor %}
-  </ul>
-</div>
-{% endif %}
+  <div class="row hint">
+    <span>匯回瀏覽器：<b>Chrome</b> → 書籤管理員 → ⋮ → 匯入書籤；<b>Firefox</b> → 書籤 → 管理書籤 → 匯入與備份 → 從 HTML 匯入。</span>
+    <span class="spacer"></span>
+    <span class="other-links">其他格式：<a href="/clusters/export.json?{{ export_qs }}">JSON</a> · <a href="/api/clusters?{{ export_qs }}">API</a></span>
+  </div>
+</form>
+
 
 <div class="cl-body">
-  <div class="cl-folders">
-    <h3>資料夾</h3>
-    {% if not folders %}<p class="muted">沒有書籤。請先到「匯入」頁面匯入書籤並標記。</p>{% endif %}
+  <aside class="card cl-folders">
+    <h3 class="card-title">資料夾</h3>
+    {% if not folders %}<p class="muted">沒有書籤。請先到「匯入」頁面匯入書籤並標記。</p>{% else %}
+    <div class="sel-tools"><span class="muted">匯出勾選：</span>
+      <button type="button" class="btn-sm btn-ghost" id="sel-all">全選</button>
+      <button type="button" class="btn-sm btn-ghost" id="sel-none">全不選</button>
+    </div>
+    {% endif %}
     <ul>
     {% for f in folders %}
-      <li><a href="{{ folder_href(f.id) }}" class="{{ 'sel' if selected and selected.id == f.id }}"><span class="sw" style="background: {{ color_for(f.index) }}"></span>{{ f.name }} <span class="cnt">{{ f.count }}</span></a>
+      <li><div class="folder-row">
+          <input type="checkbox" name="sel" value="{{ f.id }}" form="cl-export-form" class="sel-chk" title="勾選以匯出此群組">
+          <a href="{{ folder_href(f.id) }}" title="{{ f.name }}" class="{{ 'sel' if selected and selected.id == f.id }}"><span class="sw" style="background: {{ color_for(f.index) }}"></span><span class="name">{{ f.name }}</span> <span class="cnt">{{ f.count }}</span></a>
+        </div>
         {% if f.children %}<ul>
-          {% for c in f.children %}<li><a href="{{ folder_href(c.id) }}" class="{{ 'sel' if selected and selected.id == c.id }}">└ {{ c.name }} <span class="cnt">{{ c.count }}</span></a></li>{% endfor %}
+          {% for c in f.children %}<li><div class="folder-row">
+            <input type="checkbox" name="sel" value="{{ c.id }}" form="cl-export-form" class="sel-chk sel-child" data-parent="{{ f.id }}" title="勾選以匯出此子資料夾">
+            <a href="{{ folder_href(c.id) }}" title="{{ c.name }}" class="{{ 'sel' if selected and selected.id == c.id }}"><span class="name">{{ c.name }}</span> <span class="cnt">{{ c.count }}</span></a>
+          </div></li>{% endfor %}
         </ul>{% endif %}
       </li>
     {% endfor %}
     </ul>
-  </div>
+  </aside>
 
-  <div class="cl-content">
+  <div class="stack" style="min-width:0;">
+{% if scatter %}
+<section class="card cl-scatter-card">
+  <h3 class="card-title">2D 散佈圖 <span class="muted">PCA 前兩個主成分（滑鼠移到點上看標題）</span></h3>
+  <div class="cl-top">
+    <div class="cl-scatter">
+      <svg width="{{ scatter.w }}" height="{{ scatter.h }}" viewBox="0 0 {{ scatter.w }} {{ scatter.h }}" role="img" aria-label="PCA 2D 散佈圖">
+        {% for p in scatter.points %}<circle cx="{{ p.cx }}" cy="{{ p.cy }}" r="4" fill="{{ p.color }}" stroke="#fff" stroke-width="1" opacity="{{ '0.25' if p.dim else '0.9' }}"><title>{{ p.title }}</title></circle>
+        {% endfor %}
+      </svg>
+    </div>
+    <ul class="cl-legend">
+      {% for l in scatter.legend %}<li><a href="{{ l.href }}"><span class="sw" style="background: {{ l.color }}"></span>{{ l.name }} <span class="muted">({{ l.count }})</span></a></li>{% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+  <section class="card cl-content">
     {% if selected %}
       <h3>{{ selected.name }} <span class="muted">（{{ selected.count }} 筆）</span></h3>
       {% if selected.summary %}<div class="summary">
@@ -116,22 +130,68 @@
       {% for it in items %}
         <div class="cl-item">
           <a href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.title or it.url }}</a>
-          <div class="url">{{ it.url }}</div>
+          <div class="url" title="{{ it.url }}">{{ it.url }}</div>
           <div class="meta">資料夾：{{ it.folder or '—' }}{% if it.account %} · 帳號：{{ it.account }}{% endif %} · 時間：{{ it.time or '—' }}</div>
-          <div>{% for c in it.chips %}<span class="chip {{ c.source }}" title="{{ c.dim }}">{{ c.value }}</span>{% endfor %}</div>
+          <div>{% for c in it.chips %}<span class="chip {{ c.source }}" title="{{ c.dim }}（{{ 'AI' if c.source == 'ai' else '手動' }}）">{{ c.value }}</span>{% endfor %}</div>
         </div>
       {% endfor %}
       {% if pages > 1 %}
       <div class="pager">
         {% if page > 1 %}<a href="{{ page_href(page - 1) }}">‹ 上一頁</a>{% endif %}
         {% for p in range(1, pages + 1) %}
-          {% if p == page %}<b>{{ p }}</b>{% elif p <= 2 or p > pages - 2 or (p - page)|abs <= 2 %}<a href="{{ page_href(p) }}">{{ p }}</a>{% elif p == 3 or p == pages - 2 %}…{% endif %}
+          {% if p == page %}<b>{{ p }}</b>{% elif p <= 2 or p > pages - 2 or (p - page)|abs <= 2 %}<a href="{{ page_href(p) }}">{{ p }}</a>{% elif p == 3 or p == pages - 2 %}<span class="ellipsis">…</span>{% endif %}
         {% endfor %}
         {% if page < pages %}<a href="{{ page_href(page + 1) }}">下一頁 ›</a>{% endif %}
         <span class="muted">第 {{ page }} / {{ pages }} 頁</span>
       </div>
       {% endif %}
+    {% else %}
+      <p class="muted">沒有可顯示的群組。</p>
     {% endif %}
+  </section>
   </div>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+// 匯出勾選：sidebar checkboxes belong to #cl-export-form via form="…"; this only adds conveniences.
+(function () {
+  const form = document.getElementById("cl-export-form");
+  if (!form) return;
+  const boxes = () => [...document.querySelectorAll("input.sel-chk")];
+  const countEl = document.getElementById("export-sel-count");
+  const update = () => { if (countEl) countEl.textContent = `已勾選 ${boxes().filter((b) => b.checked).length} 個群組`; };
+  document.addEventListener("change", (ev) => {
+    const b = ev.target;
+    if (!b.classList || !b.classList.contains("sel-chk")) return;
+    if (!b.classList.contains("sel-child")) {  // parent toggles its sub-folders
+      document.querySelectorAll(`input.sel-child[data-parent="${CSS.escape(b.value)}"]`).forEach((c) => (c.checked = b.checked));
+    } else if (!b.checked) {  // unchecking a sub-folder unchecks its parent
+      const p = boxes().find((x) => !x.classList.contains("sel-child") && x.value === b.dataset.parent);
+      if (p) p.checked = false;
+    }
+    update();
+  });
+  const setAll = (v) => { boxes().forEach((b) => (b.checked = v)); update(); };
+  const all = document.getElementById("sel-all"), none = document.getElementById("sel-none");
+  if (all) all.addEventListener("click", () => setAll(true));
+  if (none) none.addEventListener("click", () => setAll(false));
+  form.addEventListener("submit", (ev) => {
+    const exportAll = ev.submitter && ev.submitter.id === "btn-export-all";
+    const checked = boxes().filter((b) => b.checked);
+    if (!exportAll && !checked.length) {
+      ev.preventDefault();
+      alert("請先在左側資料夾清單勾選要匯出的群組，或按「匯出全部」。");
+      return;
+    }
+    // Don't send sel for sub-folders whose parent is already selected (parent includes them);
+    // for 匯出全部 send no sel at all. Disabled inputs are not submitted.
+    const parentOn = new Set(checked.filter((b) => !b.classList.contains("sel-child")).map((b) => b.value));
+    const skip = boxes().filter((b) => exportAll || (b.classList.contains("sel-child") && parentOn.has(b.dataset.parent)));
+    skip.forEach((b) => (b.disabled = true));
+    setTimeout(() => skip.forEach((b) => (b.disabled = false)), 0);
+  });
+  update();
+})();
+</script>
 {% endblock %}
