@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}分群顯示 - Bookmark Tagger{% endblock %}
+{% block head %}
+<style>
+.cl-controls { background: #f6f6f6; border: 1px solid #ddd; padding: 8px; margin-bottom: 10px; }
+.cl-controls fieldset { display: inline-block; vertical-align: top; border: 1px solid #ccc; margin: 0 6px 6px 0; }
+.cl-controls input[type=number] { width: 4.5em; }
+.cl-stats span { margin-right: 14px; }
+.cl-top { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; margin: 8px 0; }
+.cl-scatter svg { border: 1px solid #ddd; background: #fff; }
+.cl-legend { list-style: none; padding: 0; margin: 0; max-height: 300px; overflow: auto; }
+.cl-legend li { margin: 2px 0; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.cl-body { display: flex; gap: 16px; align-items: flex-start; }
+.cl-folders { width: 290px; flex: none; }
+.cl-folders ul { list-style: none; padding-left: 0; margin: 0; }
+.cl-folders ul ul { padding-left: 18px; }
+.cl-folders li a { display: block; padding: 3px 4px; text-decoration: none; color: #124; border-radius: 3px; }
+.cl-folders li a.sel { background: #dbe9fb; font-weight: 600; }
+.cl-folders .cnt { color: #777; float: right; }
+.cl-content { flex: 1; min-width: 0; }
+.cl-item { border-bottom: 1px solid #eee; padding: 5px 0; }
+.cl-item .url { color: #070; font-size: 12px; word-break: break-all; }
+.cl-item .meta { color: #777; font-size: 12px; }
+.chip { display: inline-block; background: #eef; border: 1px solid #ccd; border-radius: 9px; padding: 0 6px; margin: 1px 2px 0 0; font-size: 12px; }
+.chip.manual { background: #efe; border-color: #aca; font-weight: normal; }
+.pager a, .pager b { margin-right: 6px; }
+.summary { font-size: 12px; color: #555; margin: 4px 0 8px; }
+</style>
+{% endblock %}
+{% block content %}
+<h2>分群顯示</h2>
+
+<form class="cl-controls" method="get" action="/clusters">
+  <input type="hidden" name="go" value="1">
+  <fieldset><legend>分群</legend>
+    群數 k <input type="number" name="k" min="1" max="50" value="{{ params.k or '' }}" placeholder="自動">
+    方法 <select name="method">
+      {% for key, label in methods.items() %}<option value="{{ key }}" {{ 'selected' if params.method == key }}>{{ label }}</option>{% endfor %}
+    </select><br>
+    <label><input type="checkbox" name="hier" value="1" {{ 'checked' if params.hierarchy }}> 大群組再分子資料夾</label>
+  </fieldset>
+  <fieldset><legend>使用的標籤欄位（權重）</legend>
+    {% for d in schema.dimensions %}
+      <label title="{{ d.question }}"><input type="checkbox" name="dim" value="{{ d.key }}" {{ 'checked' if d.key in params.dims }}> {{ d.question }}</label>
+      <input type="number" step="0.1" min="0" name="w_{{ d.key }}" value="{{ params.weights.get(d.key, d.weight) }}"><br>
+    {% else %}<span class="muted">尚未定義任何標籤欄位</span>{% endfor %}
+  </fieldset>
+  <fieldset><legend>其他特徵</legend>
+    <label><input type="checkbox" name="folder" value="1" {{ 'checked' if params.include_folder }}> 包含原始資料夾</label><br>
+    <label><input type="checkbox" name="emb" value="1" {{ 'checked' if params.use_embeddings }}> 使用 LLM embedding（標題+網址）</label>
+  </fieldset>
+  <fieldset><legend>顯示</legend>
+    排序 <select name="sort">
+      {% for key, label in sorts.items() %}<option value="{{ key }}" {{ 'selected' if opts.sort == key }}>{{ label }}</option>{% endfor %}
+    </select><br>
+    帳號 <select name="account"><option value="">全部</option>
+      {% for a in accounts %}<option value="{{ a }}" {{ 'selected' if params.account == a }}>{{ a }}</option>{% endfor %}
+    </select>
+  </fieldset>
+  <div><button type="submit">重新分群</button>
+    <a href="/clusters">重設</a> |
+    匯出：<a href="/clusters/export.html?{{ export_qs }}">書籤 HTML（可匯入 Chrome）</a> ·
+    <a href="/clusters/export.json?{{ export_qs }}">JSON</a> ·
+    <a href="/api/clusters?{{ export_qs }}">API</a>
+  </div>
+</form>
+
+<div class="cl-stats">
+  <span>書籤數：<b>{{ stats.n }}</b></span>
+  <span>參與分群：<b>{{ stats.n_clustered }}</b></span>
+  <span>未分類：<b>{{ stats.n_uncategorized }}</b></span>
+  <span>群數 k：<b>{{ stats.k }}</b>{% if stats.auto_k %}（自動）{% endif %}</span>
+  <span>輪廓係數：<b>{{ '%.3f'|format(stats.silhouette) if stats.silhouette is not none else '—' }}</b></span>
+  <span>PCA 解釋變異：<b>{{ '%.1f%%'|format(stats.explained_variance * 100) if stats.explained_variance is not none else '—' }}</b></span>
+  <span>特徵數：{{ stats.n_features }}{% if stats.embeddings %}（含 embedding）{% endif %}</span>
+  {% for n in stats.notes %}<div class="flash">{{ n }}</div>{% endfor %}
+</div>
+
+{% if scatter %}
+<div class="cl-top">
+  <div class="cl-scatter">
+    <svg width="{{ scatter.w }}" height="{{ scatter.h }}" viewBox="0 0 {{ scatter.w }} {{ scatter.h }}" role="img" aria-label="PCA 2D 散佈圖">
+      {% for p in scatter.points %}<circle cx="{{ p.cx }}" cy="{{ p.cy }}" r="4" fill="{{ p.color }}" stroke="#fff" stroke-width="1" opacity="{{ '0.25' if p.dim else '0.9' }}"><title>{{ p.title }}</title></circle>
+      {% endfor %}
+    </svg>
+    <div class="muted">PCA 前兩個主成分（滑鼠移到點上看標題）</div>
+  </div>
+  <ul class="cl-legend">
+    {% for l in scatter.legend %}<li><a href="{{ l.href }}"><span class="sw" style="background: {{ l.color }}"></span>{{ l.name }}</a> <span class="muted">({{ l.count }})</span></li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="cl-body">
+  <div class="cl-folders">
+    <h3>資料夾</h3>
+    {% if not folders %}<p class="muted">沒有書籤。請先到「匯入」頁面匯入書籤並標記。</p>{% endif %}
+    <ul>
+    {% for f in folders %}
+      <li><a href="{{ folder_href(f.id) }}" class="{{ 'sel' if selected and selected.id == f.id }}"><span class="sw" style="background: {{ color_for(f.index) }}"></span>{{ f.name }} <span class="cnt">{{ f.count }}</span></a>
+        {% if f.children %}<ul>
+          {% for c in f.children %}<li><a href="{{ folder_href(c.id) }}" class="{{ 'sel' if selected and selected.id == c.id }}">└ {{ c.name }} <span class="cnt">{{ c.count }}</span></a></li>{% endfor %}
+        </ul>{% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+  </div>
+
+  <div class="cl-content">
+    {% if selected %}
+      <h3>{{ selected.name }} <span class="muted">（{{ selected.count }} 筆）</span></h3>
+      {% if selected.summary %}<div class="summary">
+        {% for s in selected.summary %}<div>{{ s.question }}：{% for v in s['values'] %}{{ v.value }} {{ '%d%%'|format(v.share * 100) }}{{ '、' if not loop.last }}{% endfor %}</div>{% endfor %}
+      </div>{% endif %}
+      {% for it in items %}
+        <div class="cl-item">
+          <a href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.title or it.url }}</a>
+          <div class="url">{{ it.url }}</div>
+          <div class="meta">資料夾：{{ it.folder or '—' }}{% if it.account %} · 帳號：{{ it.account }}{% endif %} · 時間：{{ it.time or '—' }}</div>
+          <div>{% for c in it.chips %}<span class="chip {{ c.source }}" title="{{ c.dim }}">{{ c.value }}</span>{% endfor %}</div>
+        </div>
+      {% endfor %}
+      {% if pages > 1 %}
+      <div class="pager">
+        {% if page > 1 %}<a href="{{ page_href(page - 1) }}">‹ 上一頁</a>{% endif %}
+        {% for p in range(1, pages + 1) %}
+          {% if p == page %}<b>{{ p }}</b>{% elif p <= 2 or p > pages - 2 or (p - page)|abs <= 2 %}<a href="{{ page_href(p) }}">{{ p }}</a>{% elif p == 3 or p == pages - 2 %}…{% endif %}
+        {% endfor %}
+        {% if page < pages %}<a href="{{ page_href(page + 1) }}">下一頁 ›</a>{% endif %}
+        <span class="muted">第 {{ page }} / {{ pages }} 頁</span>
+      </div>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
