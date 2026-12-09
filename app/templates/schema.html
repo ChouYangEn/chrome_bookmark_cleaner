@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}標籤定義 - Bookmark Tagger{% endblock %}
+{% block head %}
+<style>
+  .schema-wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .schema-wrap > section { flex: 1 1 480px; min-width: 380px; }
+  #schema-json { width: 100%; height: 520px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+  .dim-card { border: 1px solid #ccc; padding: 6px 8px; margin-bottom: 10px; background: #fafafa; }
+  .dim-card input[type=text], .dim-card textarea { width: 100%; box-sizing: border-box; }
+  .dim-card .row { display: flex; gap: 6px; align-items: center; margin: 2px 0; }
+  .dim-card .row label { white-space: nowrap; min-width: 56px; }
+  .cat-table td { padding: 2px; } .cat-table input { width: 100%; box-sizing: border-box; }
+  #msg { padding: 4px 8px; white-space: pre-wrap; }
+  #msg.ok { background: #e7f7e7; } #msg.err { background: #fde8e8; }
+  .summary-dim { margin-bottom: 14px; }
+  .summary-dim table { min-width: 60%; }
+  .count { text-align: right; }
+  #jobs .job { margin: 3px 0; }
+  progress { width: 220px; vertical-align: middle; }
+  .llm-box { border: 1px solid #ccc; padding: 6px 10px; margin-bottom: 12px; display: inline-block; }
+</style>
+{% endblock %}
+{% block content %}
+<h2>標籤定義</h2>
+
+<div class="llm-box">
+  <b>LLM 設定</b>（唯讀，請以環境變數修改）：
+  後端 <code>{{ llm.backend }}</code> ·
+  網址 <code>{{ llm.base_url }}</code> ·
+  模型 <code>{{ llm.model }}</code> ·
+  逾時 {{ llm.timeout }} 秒 ·
+  API Key {{ "已設定" if llm.has_key else "未設定" }}
+  <button id="btn-llm-test" type="button">測試 LLM 連線</button>
+  <span id="llm-result" class="muted"></span>
+</div>
+
+<div id="msg"></div>
+<div id="jobs"></div>
+
+<div class="schema-wrap">
+  <section>
+    <h3>JSON 編輯（以此為準）</h3>
+    <div class="toolbar">
+      <button id="btn-validate" type="button">驗證</button>
+      <button id="btn-save" type="button"><b>儲存</b></button>
+      <button id="btn-format" type="button">格式化</button>
+      <button id="btn-reload" type="button">重新載入（放棄修改）</button>
+      <a href="/api/schema/download"><button type="button">下載 JSON</button></a>
+      <label>上傳 JSON：<input type="file" id="file-upload" accept=".json,application/json"></label>
+    </div>
+    <textarea id="schema-json" spellcheck="false"></textarea>
+    <p class="muted">提示：分類改名時可加上 <code>"renamed_from": "舊名稱"</code> 明確指定改名（儲存時會自動移除）。
+      表單編輯器修改分類名稱時會自動加上。</p>
+  </section>
+  <section>
+    <h3>表單編輯</h3>
+    <div class="toolbar">
+      <button id="btn-form-from-json" type="button">由 JSON 重新產生表單</button>
+      <button id="btn-add-dim" type="button">＋ 新增欄位</button>
+    </div>
+    <div id="form-editor"></div>
+  </section>
+</div>
+
+<h3>目前定義摘要</h3>
+<div id="summary"></div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='schema.js') }}"></script>
+{% endblock %}

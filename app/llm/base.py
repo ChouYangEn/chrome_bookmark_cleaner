@@ -5,6 +5,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMConnectionError(LLMError):
+    """The LLM server could not be reached at all (job runner aborts early on these)."""
+
+
 class LLMClient(Protocol):
     def complete(self, prompt: str, *, system: str | None = None,
                  temperature: float = 0.0, max_tokens: int = 512) -> str: ...
