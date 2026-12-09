@@ -123,7 +123,8 @@ class LLMClient(Protocol):
 get_llm_client(config) -> LLMClient     # chooses backend by config LLM_BACKEND
 ```
 Config via env: `LLM_BACKEND` (openai_compat|llmop|fake), `LLM_BASE_URL`
-(default http://localhost:11434/v1), `LLM_MODEL`, `LLM_API_KEY`.
+(resolved from `LLM_PROVIDER` preset: lmstudio → http://localhost:1234/v1 (default), ollama → http://localhost:11434/v1),
+`LLM_QUANT` (q6|q8) + `LLM_MODEL_Q6`/`LLM_MODEL_Q8`, `LLM_MODEL` (overrides), `LLM_API_KEY`. See docs/LLM_SETUP.md.
 `fake` backend returns the first category deterministically — used by tests.
 
 ## Tag helpers (app/services/tags.py — Agent A)
