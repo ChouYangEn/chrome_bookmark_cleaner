@@ -19,4 +19,5 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(schema.bp)
     app.register_blueprint(jobs.bp)
     app.register_blueprint(clusters.bp)
+    from .blueprints import exporter; app.register_blueprint(exporter.bp)
     return app

@@ -1,0 +1,297 @@
+{% extends "base.html" %}
+{% block title %}匯出 / 回匯 - Bookmark Tagger{% endblock %}
+{% macro hidden_filters() -%}
+  {% for k, v in fargs.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+{%- endmacro %}
+{% macro dim_label(key) -%}
+  {% for d in schema.dimensions if d.key == key %}{{ d.question }}{% else %}{{ key }}{% endfor %}
+{%- endmacro %}
+{% block content %}
+<h2>匯出 / 回匯</h2>
+<p class="muted">把書籤與標籤匯出到 Excel、其他工具或外部 AI 整理歸納，再把已分類、已檢查好的結果匯回來。</p>
+
+{% if applied %}
+<section class="card alert" id="reimport-result">
+  <h3>回匯完成</h3>
+  {% if applied.restored %}
+    <p>已清空並從備份還原 {{ applied.restored.bookmarks }} 筆書籤、{{ applied.restored.tags }} 個標籤。</p>
+  {% endif %}
+  {% if applied.plan %}{% set s = applied.plan.stats %}
+    <p>更新 {{ s.bookmarks_updated or 0 }} 筆書籤：新增標籤 {{ s.tags_added or 0 }}、覆寫 {{ s.tags_overwritten or 0 }}、清除 {{ s.tags_cleared or 0 }}；
+       新建書籤 {{ s.created or 0 }}；未對應 {{ s.unmatched or 0 }}；不明分類值 {{ s.unknown_values or 0 }}（未寫入）。</p>
+  {% endif %}
+  {% if applied.schema_restored %}<p>標籤定義已從備份還原。</p>{% endif %}
+  <p><a class="btn" href="/">回到表格</a></p>
+</section>
+{% endif %}
+
+{% if preview %}
+<section class="card" id="reimport-preview">
+  <h3>回匯預覽（尚未寫入）：{{ preview.filename }}</h3>
+  <p class="muted">格式：{{ preview.format }}
+    ｜覆寫規則：{{ policies[preview.opts.policy] }}
+    ｜記錄來源：{{ '手動' if preview.opts.source == 'manual' else 'AI' }}
+    {% if preview.opts.create_new %}｜未對應的列將新增為書籤{% endif %}
+    {% if preview.opts.clear_empty %}｜空白儲存格會清除標籤{% endif %}</p>
+  {% if preview.warning %}<p class="alert">{{ preview.warning }}</p>{% endif %}
+
+  {% if preview.backup %}{% set b = preview.backup %}
+    <p>完整備份（{{ b.exported_at }}）：{{ b.bookmarks }} 筆書籤、{{ b.tags }} 個標籤。目前資料庫有 {{ b.current_bookmarks }} 筆書籤。</p>
+    {% if b.has_schema %}
+      <p>標籤定義比較：
+        {% if b.schema_cmp.same %}與目前相同。
+        {% else %}新增欄位 {{ b.schema_cmp.added|join('、') or '無' }}；移除欄位 {{ b.schema_cmp.removed|join('、') or '無' }}；內容不同 {{ b.schema_cmp.changed|join('、') or '無' }}。{% endif %}
+      </p>
+    {% endif %}
+    {% if preview.opts.restore_mode == 'replace' %}
+      <p class="alert">模式：清空後還原 — 將刪除目前全部 {{ b.current_bookmarks }} 筆書籤與標籤，換成備份內容。</p>
+    {% endif %}
+  {% endif %}
+
+  {% if preview.plan %}{% set s = preview.plan.stats %}{% set m = preview.plan.matched_by %}
+  <table>
+    <tr><th>資料列</th><td>{{ s.rows or 0 }}</td></tr>
+    <tr><th>已對應書籤</th><td>{{ s.matched or 0 }}（依 id {{ m.id or 0 }}、依網址+帳號 {{ m.url_account or 0 }}、依網址 {{ m.url or 0 }}）</td></tr>
+    <tr><th>將更新的書籤</th><td>{{ s.bookmarks_updated or 0 }}</td></tr>
+    <tr><th>標籤變更</th><td>新增 {{ s.tags_added or 0 }}、覆寫 {{ s.tags_overwritten or 0 }}、清除 {{ s.tags_cleared or 0 }}</td></tr>
+    <tr><th>不變</th><td>{{ s.unchanged or 0 }}</td></tr>
+    <tr><th>因覆寫規則略過</th><td>{{ s.skipped_policy or 0 }}</td></tr>
+    <tr><th>不明分類值（不寫入）</th><td>{{ s.unknown_values or 0 }}</td></tr>
+    <tr><th>未對應</th><td>{{ s.unmatched or 0 }}{% if s.invalid %}（另有 {{ s.invalid }} 列缺少網址）{% endif %}</td></tr>
+    <tr><th>網址重複無法判斷</th><td>{{ s.ambiguous or 0 }}</td></tr>
+    {% if preview.opts.create_new %}<tr><th>將新增的書籤</th><td>{{ s.created or 0 }}</td></tr>{% endif %}
+  </table>
+  {% if preview.plan.columns and preview.plan.columns.dims is defined %}
+    <p class="muted">辨識到的分類欄位：{{ preview.plan.columns.dims|join('、') or '無' }}
+      {% if preview.plan.columns.ignored %}｜忽略的欄位：{{ preview.plan.columns.ignored|join('、') }}{% endif %}</p>
+  {% endif %}
+  {% if preview.plan.unknown_dims %}<p class="muted">備份中有目前標籤定義沒有的欄位（不寫入）：{{ preview.plan.unknown_dims.keys()|join('、') }}</p>{% endif %}
+
+  {% if preview.plan.unknown %}
+  <h4>不明分類值</h4>
+  <table>
+    <tr><th>欄位</th><th>值</th><th>次數</th><th>例子</th></tr>
+    {% for u in preview.plan.unknown[:50] %}
+    <tr><td>{{ u.dim }}</td><td>{{ u.value }}{% if u.reason %} <span class="muted">（{{ u.reason }}）</span>{% endif %}</td><td>{{ u.count }}</td><td class="muted">{{ u.examples|join('；') }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if preview.plan.changes %}
+  <h4>變更範例（前 {{ [preview.plan.changes|length, 50]|min }} 筆）</h4>
+  <table>
+    <tr><th>列</th><th>書籤</th><th>欄位</th><th>原值</th><th>新值</th><th>動作</th></tr>
+    {% for c in preview.plan.changes[:50] %}
+    <tr><td>{{ c.line }}</td><td>{{ c.title }}</td><td>{{ c.dim }}</td>
+      <td>{{ c.old }}{% if c.old_source %} <span class="muted">({{ '手動' if c.old_source == 'manual' else 'AI' }})</span>{% endif %}</td>
+      <td>{{ c.new }}</td><td>{{ {'add': '新增', 'overwrite': '覆寫', 'clear': '清除'}[c.action] }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if preview.plan.unmatched %}
+  <h4>未對應的列（前 {{ [preview.plan.unmatched|length, 30]|min }} 筆）</h4>
+  <table>
+    <tr><th>列</th><th>名稱</th><th>網址</th><th>原因</th></tr>
+    {% for u in preview.plan.unmatched[:30] %}<tr><td>{{ u.line }}</td><td>{{ u.title }}</td><td>{{ u.url }}</td><td>{{ u.reason }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if preview.plan.ambiguous %}
+  <h4>網址對應到多筆書籤（請加上 id 或 account 欄）</h4>
+  <table>
+    <tr><th>列</th><th>名稱</th><th>網址</th><th>符合筆數</th></tr>
+    {% for u in preview.plan.ambiguous[:30] %}<tr><td>{{ u.line }}</td><td>{{ u.title }}</td><td>{{ u.url }}</td><td>{{ u.count }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% endif %}
+
+  <form method="post" action="{{ url_for('exporter.reimport_confirm') }}"
+        {% if preview.opts.restore_mode == 'replace' %}onsubmit="return confirm('確定要清空目前所有書籤與標籤，並以備份還原嗎？');"{% endif %}>
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if preview.backup and preview.opts.restore_schema %}
+      <p><label><input type="checkbox" name="confirm_schema" value="1" required> 確認以備份覆蓋標籤定義（data/schema.json）</label></p>
+    {% endif %}
+    <button type="submit" class="btn btn-primary">確認匯入</button>
+    <a class="btn" href="{{ url_for('exporter.export_page') }}#reimport">取消</a>
+  </form>
+</section>
+{% endif %}
+
+<section class="card" id="filters">
+  <h3>匯出範圍</h3>
+  <form method="get" action="{{ url_for('exporter.export_page') }}">
+    <p>
+      <label>搜尋 <input type="search" name="q" value="{{ fargs.q or '' }}" placeholder="名稱 / 網址 / 資料夾"></label>
+      <label>帳號
+        <select name="account">
+          <option value="">全部</option>
+          {% for a in accounts %}
+            {% set av = a if a else EMPTY_ACCOUNT %}
+            <option value="{{ av }}" {% if fargs.account == av %}selected{% endif %}>{{ a or '(未指定)' }}</option>
+          {% endfor %}
+        </select></label>
+      <label>資料夾
+        <select name="folder">
+          <option value="">全部</option>
+          {% for f in folders %}<option value="{{ f }}" {% if fargs.folder == f %}selected{% endif %}>{{ f }}</option>{% endfor %}
+        </select></label>
+    </p>
+    <p>
+      {% for d in schema.dimensions %}
+      <label>{{ d.question }}
+        <select name="f_{{ d.key }}">
+          <option value="">全部</option>
+          <option value="{{ UNTAGGED }}" {% if fargs['f_' ~ d.key] == UNTAGGED %}selected{% endif %}>(未標記)</option>
+          {% for c in d.categories %}<option value="{{ c.name }}" {% if fargs['f_' ~ d.key] == c.name %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select></label>
+      {% endfor %}
+    </p>
+    <p>
+      <label>排序
+        <select name="sort">
+          {% for k, lab in [('id', '匯入順序'), ('title', '名稱'), ('url', '網址'), ('folder', '資料夾'), ('account', '帳號'), ('added_at', '加入時間')] %}
+          <option value="{{ k }}" {% if fargs.sort == k %}selected{% endif %}>{{ lab }}</option>{% endfor %}
+        </select></label>
+      <label><select name="dir">
+        <option value="asc">遞增</option>
+        <option value="desc" {% if fargs.dir == 'desc' %}selected{% endif %}>遞減</option></select></label>
+      <button type="submit" class="btn">套用篩選</button>
+      <a class="btn" href="{{ url_for('exporter.export_page') }}">清除篩選</a>
+    </p>
+  </form>
+  <p>目前範圍：<b>{{ count }}</b> / {{ grand_total }} 筆書籤。
+    {% if fargs %}<a href="/?{{ filter_qs }}">在表格中檢視此篩選</a>{% endif %}</p>
+  <p class="muted">本頁接受與表格相同的篩選參數（q、account、folder、f_欄位、sort、dir）；以下各種匯出（完整備份除外）都只包含目前範圍。</p>
+</section>
+
+<div class="grid-2">
+<section class="card" id="table-export">
+  <h3>1. 表格匯出</h3>
+  <p class="muted">每列一筆書籤，固定欄 id、title、url、folder、account、added_at、modified_at，之後每個標籤欄一欄（多選以「 | 」連接）。可在 Excel 編輯後再回匯。</p>
+  <form method="get" id="table-export-form">
+    {{ hidden_filters() }}
+    <p>欄位標題：
+      <label><input type="radio" name="header" value="key" checked> key（例如 topic）</label>
+      <label><input type="radio" name="header" value="question"> 問句（例如「{{ schema.dimensions[0].question if schema.dimensions else '問句' }} [{{ schema.dimensions[0].key if schema.dimensions else 'key' }}]」）</label>
+    </p>
+    <p><label><input type="checkbox" name="meta" value="1"> 加上每欄的來源 / 信心欄（key_source、key_confidence）</label></p>
+    <p><label><input type="checkbox" name="summary" value="1"> 加上網頁摘要（page_summary）</label></p>
+    <p>
+      <button type="submit" class="btn btn-primary" formaction="{{ url_for('exporter.export_table', fmt='csv') }}">下載 CSV（Excel 可直接開啟）</button>
+      <button type="submit" class="btn" formaction="{{ url_for('exporter.export_table', fmt='xlsx') }}" {% if not has_xlsx %}disabled title="伺服器未安裝 openpyxl"{% endif %}>下載 XLSX</button>
+      <button type="submit" class="btn" formaction="{{ url_for('exporter.export_table', fmt='json') }}">下載 JSON</button>
+    </p>
+    {% if not has_xlsx %}<p class="alert">伺服器未安裝 openpyxl，XLSX 匯出 / 回匯無法使用（pip install openpyxl）。</p>{% endif %}
+  </form>
+</section>
+
+<section class="card" id="tagtree-export">
+  <h3>2. 依標籤重整的 Chrome 書籤檔</h3>
+  <p class="muted">依序選擇欄位作為資料夾層級（例如 主題 → 資源類型），產生可匯入 Chrome / Firefox 的書籤 HTML。沒有標籤的放在「未分類」。</p>
+  <form method="get" action="{{ url_for('exporter.export_tagtree') }}">
+    {{ hidden_filters() }}
+    {% for lvl in range([schema.dimensions|length, 1]|max) %}
+    <p><label>第 {{ lvl + 1 }} 層
+      <select name="tree_dim">
+        <option value="">(不使用)</option>
+        {% for d in schema.dimensions %}<option value="{{ d.key }}" {% if loop.index0 == lvl and lvl < 2 %}selected{% endif %}>{{ d.question }} [{{ d.key }}]</option>{% endfor %}
+      </select></label></p>
+    {% endfor %}
+    <p><label><input type="checkbox" name="keep_folder" value="1"> 保留原資料夾作為最內層</label></p>
+    <p><label><input type="checkbox" name="multi" value="all"> 多選欄位：放進每個分類（預設只放第一個分類）</label></p>
+    <p><label>根資料夾名稱 <input type="text" name="root" placeholder="依標籤整理 {{ '' }}YYYY-MM-DD"></label>
+       <label><input type="checkbox" name="flat" value="1"> 不建立根資料夾</label></p>
+    <p><button type="submit" class="btn btn-primary">下載書籤 HTML</button></p>
+  </form>
+</section>
+
+<section class="card" id="cluster-export">
+  <h3>3. 分群 → 書籤檔</h3>
+  <p class="muted">把「分群顯示」的資料夾（全部或部分）匯出成 Chrome / Firefox 可直接匯入的書籤 HTML。
+    要只匯出部分群組，請到 <a href="/clusters">分群顯示</a> 勾選資料夾後匯出。</p>
+  <p><a class="btn btn-primary" href="{{ cluster_all_url }}">全部分群匯出</a>
+     <a class="btn" href="/clusters">前往分群顯示選擇資料夾</a></p>
+</section>
+
+<section class="card" id="backup-export">
+  <h3>4. 完整備份</h3>
+  <p class="muted">包含標籤定義與全部書籤、標籤（含來源、信心、時間），不受上方篩選影響。可在下方「回匯」還原。</p>
+  <p><a class="btn btn-primary" href="{{ url_for('exporter.export_backup') }}">下載完整備份 JSON</a></p>
+</section>
+
+<section class="card" id="llm-export">
+  <h3>5. 給外部 AI 分類</h3>
+  <p class="muted">下載「待分類」檔（id、title、url、folder 與空白的分類欄）以及說明分類準則的提示詞，交給 ChatGPT / Claude 等外部 AI 填寫，再用下方「回匯」匯回（建議記錄來源選 AI）。</p>
+  <form method="get">
+    {{ hidden_filters() }}
+    <p><label><input type="checkbox" name="only_missing" value="1"> 只包含還有空白欄位的書籤</label></p>
+    <p>
+      <button type="submit" class="btn btn-primary" formaction="{{ url_for('exporter.export_llm', fmt='jsonl') }}">下載待分類 JSONL</button>
+      <button type="submit" class="btn" formaction="{{ url_for('exporter.export_llm', fmt='csv') }}">下載待分類 CSV</button>
+    </p>
+  </form>
+  <p>
+    <a class="btn" href="{{ url_for('exporter.export_llm_prompt', fmt='jsonl') }}">下載提示詞（JSONL 版）</a>
+    <a class="btn" href="{{ url_for('exporter.export_llm_prompt', fmt='csv') }}">下載提示詞（CSV 版）</a>
+  </p>
+  <details><summary>預覽提示詞</summary>
+    <textarea readonly rows="14" cols="90">{{ prompt_jsonl }}</textarea>
+  </details>
+</section>
+</div>
+
+<section class="card" id="summary">
+  <h3>6. 統計摘要（整理歸納）</h3>
+  <form method="get" action="{{ url_for('exporter.export_page') }}">
+    {{ hidden_filters() }}
+    <p>
+      <label>交叉表 列 <select name="cx">{% for d in schema.dimensions %}<option value="{{ d.key }}" {% if d.key == cx %}selected{% endif %}>{{ d.question }}</option>{% endfor %}</select></label>
+      <label>× 欄 <select name="cy">{% for d in schema.dimensions %}<option value="{{ d.key }}" {% if d.key == cy %}selected{% endif %}>{{ d.question }}</option>{% endfor %}</select></label>
+      <label>資料夾層數 <select name="depth">{% for n in range(1, 5) %}<option value="{{ n }}" {% if n == depth %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+      <button type="submit" class="btn">更新</button>
+      <button type="submit" class="btn" formaction="{{ url_for('exporter.export_summary', fmt='csv') }}">下載 CSV</button>
+      <button type="submit" class="btn" formaction="{{ url_for('exporter.export_summary', fmt='xlsx') }}" {% if not has_xlsx %}disabled{% endif %}>下載 XLSX（每表一個工作表）</button>
+    </p>
+  </form>
+  {% for t in summary %}
+    <h4>{{ t.title }}</h4>
+    <table>
+      <tr>{% for h in t.headers %}<th>{{ h }}</th>{% endfor %}</tr>
+      {% for r in t.rows %}
+      <tr>{% for v in r %}<td>{% if t.headers[loop.index0] == '百分比 (%)' %}{{ v }}%{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </table>
+  {% endfor %}
+</section>
+
+<section class="card" id="reimport">
+  <h3>回匯（把整理好的結果拿回來）</h3>
+  <p class="muted">接受本頁匯出的 CSV / XLSX / JSON 表格（在 Excel 編輯過或外部 AI 填好的）、待分類 JSONL，以及完整備份 JSON。
+    對應方式：有 id 且網址相同 → 依 id；否則依（網址, 帳號）；否則網址唯一時依網址。
+    分類欄可用 key、「問句 [key]」或問句全文當欄名；分類值須符合標籤定義（忽略大小寫與前後空白，多選可用 | , 、 分隔）。
+    會先顯示預覽，按「確認匯入」才會寫入。</p>
+  <form method="post" action="{{ url_for('exporter.reimport_preview') }}" enctype="multipart/form-data">
+    <p><label>檔案 <input type="file" name="file" accept=".csv,.tsv,.txt,.xlsx,.json,.jsonl" required></label></p>
+    <fieldset>
+      <legend>覆寫規則</legend>
+      {% for k, lab in policies.items() %}
+      <label><input type="radio" name="policy" value="{{ k }}" {% if k == 'keep_manual' %}checked{% endif %}> {{ lab }}</label><br>
+      {% endfor %}
+    </fieldset>
+    <fieldset>
+      <legend>寫入的標籤來源</legend>
+      <label><input type="radio" name="source" value="manual" checked> 手動（manual）</label>
+      <label><input type="radio" name="source" value="ai"> AI（若有 key_confidence 欄則一併記錄信心）</label>
+    </fieldset>
+    <p><label><input type="checkbox" name="create_new" value="1"> 找不到對應的列新增為書籤（預設只列出）</label></p>
+    <p><label><input type="checkbox" name="clear_empty" value="1"> 空白儲存格代表清除該標籤（預設忽略空白）</label></p>
+    <fieldset>
+      <legend>完整備份檔選項</legend>
+      <label><input type="radio" name="restore_mode" value="merge" checked> 合併：依上述對應與覆寫規則寫入標籤（保留備份中的來源 / 信心）</label><br>
+      <label><input type="radio" name="restore_mode" value="replace"> 清空後還原：刪除目前所有書籤與標籤，完全換成備份內容</label><br>
+      <label><input type="checkbox" name="restore_schema" value="1"> 同時還原標籤定義（下一步需再次確認）</label>
+    </fieldset>
+    <p><button type="submit" class="btn btn-primary">上傳並預覽</button></p>
+  </form>
+</section>
+{% endblock %}

@@ -1,4 +1,5 @@
 """/clusters — 分群顯示 (Agent C)."""
+from datetime import datetime
 from urllib.parse import urlencode
 
 from flask import Blueprint, Response, current_app, jsonify, render_template, request
@@ -185,12 +186,24 @@ def clusters_api():
 
 @bp.route("/clusters/export.html")
 def clusters_export_html():
+    """Netscape bookmark file of all or selected clusters (Chrome / Firefox).
+
+    Extra params on top of the /clusters ones: ``sel`` (repeatable folder ids),
+    ``inc_unclassified`` (1/0), ``root`` (root folder name), ``flat=1``.
+    """
     schema = load_schema()
     params, opts = parse_params(request.args, schema)
     _, view = _view(params)
-    body = clustering.export_netscape(view, sort=opts["sort"])
+    today = datetime.now()
+    inc = request.args.get("inc_unclassified")
+    inc = None if inc in (None, "") else inc == "1"
+    root = (request.args.get("root") or "").strip() or f"分群書籤 {today:%Y-%m-%d}"
+    body = clustering.export_netscape(view, sort=opts["sort"], root_name=root,
+                                      sel=request.args.getlist("sel"), inc_unclassified=inc,
+                                      flat=request.args.get("flat") == "1")
+    fname = f"bookmarks_clusters_{today:%Y%m%d}.html"
     return Response(body, mimetype="text/html",
-                    headers={"Content-Disposition": 'attachment; filename="clustered_bookmarks.html"'})
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @bp.route("/clusters/export.json")

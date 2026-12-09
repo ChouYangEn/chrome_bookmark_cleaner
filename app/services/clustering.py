@@ -7,12 +7,11 @@ name_cluster(member_tags, schema, ...) -> (name | None, parts)
 summarize_tags(member_tags, schema) -> list
 build_view(db, schema, params, client=None) -> dict   (cached)
 sort_bookmarks(rows, sort) / paginate(items, page, size)
-export_netscape(view) / export_json(view)
+export_netscape(view, sel=..., inc_unclassified=..., flat=...) / export_json(view)
 """
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import math
 import threading
@@ -438,50 +437,53 @@ def find_folder(view, folder_id):
 # --------------------------------------------------------------------------
 # export
 # --------------------------------------------------------------------------
-def _ts(t):
-    if not t:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return int(dt.timestamp())
-    except ValueError:
-        return None
+def select_folders(view, sel=None, inc_unclassified=None):
+    """Return the folder subtree to export as Netscape nodes' source.
 
-
-def export_netscape(view, sort="time_desc", root_name="分群書籤"):
-    """Netscape bookmark HTML (Chrome-importable); one folder per cluster."""
-    rows = view["rows"]
-    now = int(datetime.now(timezone.utc).timestamp())
-    esc = lambda s: html.escape(str(s or ""), quote=True)  # noqa: E731
-    out = ["<!DOCTYPE NETSCAPE-Bookmark-file-1>",
-           "<!-- This is an automatically generated file. -->",
-           '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
-           "<TITLE>Bookmarks</TITLE>", "<H1>Bookmarks</H1>", "<DL><p>",
-           f'    <DT><H3 ADD_DATE="{now}" LAST_MODIFIED="{now}">{esc(root_name)}</H3>',
-           "    <DL><p>"]
-
-    def links(ids, ind):
-        for r in sort_bookmarks([rows[i] for i in ids if i in rows], sort):
-            ad = _ts(r.get("added_at"))
-            attr = f' ADD_DATE="{ad}"' if ad else ""
-            out.append(f'{ind}<DT><A HREF="{esc(r["url"])}"{attr}>{esc(r.get("title") or r["url"])}</A>')
-
-    def folder(f, ind):
-        out.append(f'{ind}<DT><H3 ADD_DATE="{now}" LAST_MODIFIED="{now}">{esc(f["name"])}</H3>')
-        out.append(f"{ind}<DL><p>")
-        if f["children"]:
-            for ch in f["children"]:
-                folder(ch, ind + "    ")
-        else:
-            links(f["member_ids"], ind + "    ")
-        out.append(f"{ind}</DL><p>")
-
+    ``sel``: folder ids (top-level ``c0`` or sub-folder ``c0.1``, ``unc``); empty
+    -> every folder.  A selected top-level folder brings all its sub-folders; a
+    sub-folder selected without its parent is exported alone under a folder
+    named after the parent.  ``inc_unclassified``: True/False forces 未分類 in
+    or out; None -> included only when nothing is selected (or ``unc`` is).
+    Returns a list of ``(folder, children_subset_or_None)``.
+    """
+    sel = [s for s in (sel or []) if s]
+    out = []
+    want_unc = (not sel) if inc_unclassified is None else bool(inc_unclassified)
+    if UNCATEGORIZED_ID in sel:
+        want_unc = True if inc_unclassified is None else bool(inc_unclassified)
+    chosen = set(sel)
     for f in view["folders"]:
-        folder(f, "        ")
-    out += ["    </DL><p>", "</DL><p>", ""]
-    return "\n".join(out)
+        if f["id"] == UNCATEGORIZED_ID:
+            if want_unc:
+                out.append((f, None))
+            continue
+        if not sel or f["id"] in chosen:
+            out.append((f, None))
+            continue
+        kids = [c for c in f["children"] if c["id"] in chosen]
+        if kids:
+            out.append((f, kids))
+    return out
+
+
+def export_netscape(view, sort="time_desc", root_name="分群書籤", sel=None,
+                    inc_unclassified=None, flat=False):
+    """Netscape bookmark HTML (Chrome / Firefox importable); one folder per cluster."""
+    from .export_io import netscape_html
+    rows = view["rows"]
+
+    def links(ids):
+        return sort_bookmarks([rows[i] for i in ids if i in rows], sort)
+
+    def node(f, kids=None):
+        children = f["children"] if kids is None else kids
+        if children:
+            return {"name": f["name"], "children": [node(c) for c in children], "links": []}
+        return {"name": f["name"], "children": [], "links": links(f["member_ids"])}
+
+    nodes = [node(f, kids) for f, kids in select_folders(view, sel, inc_unclassified)]
+    return netscape_html(nodes, root_name=None if flat else (root_name or "分群書籤"))
 
 
 def folder_json(f, with_members=True):

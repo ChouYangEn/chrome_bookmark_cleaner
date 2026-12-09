@@ -305,7 +305,7 @@ def test_export_html_and_json(app, client):
     assert body.startswith("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
     p = _BM()
     p.feed(body)
-    assert p.folders[0] == "分群書籤"
+    assert p.folders[0].startswith("分群書籤")
     assert "程式開發 · 文件 / 參考" in p.folders and "未分類" in p.folders
     assert len(p.links) == 13 and "https://x.example/?a=1&b=2" in p.links
     assert p.depth == 0
