@@ -54,6 +54,51 @@
   </section>
 </div>
 
+<div class="page-head rules-head">
+  <div>
+    <h3 style="margin:0;">欄位規則 <span class="badge badge-rule">規則先於 AI</span></h3>
+    <p class="muted">每一欄可以有自己的規則：符合的書籤直接標上分類、不用問 AI。優先順序：🔒 已鎖定的格子（你的決定）＞ 規則 ＞ AI ＞ 預設值。
+      規則以 JSON 編輯（會同步到上方 JSON），按「測試規則」可先看會影響哪些書籤，不會寫入資料；按上方「儲存」才生效。</p>
+  </div>
+</div>
+<details class="card rules-help">
+  <summary>規則語法（欄位、運算子、範例）</summary>
+  <div class="grid-2">
+    <div>
+      <p><b>規則</b>：<code>{"id": "唯一代號", "name": "說明", "enabled": true, "when": 條件, "then": 動作, "stop": true}</code></p>
+      <p><b>條件</b>：<code>{"field": 欄位, "op": 運算子, "value": 值, "case": false}</code>，可用
+        <code>{"all": [...]}</code>（且）、<code>{"any": [...]}</code>（或）、<code>{"not": 條件}</code>（非）組合，最多 8 層。</p>
+      <p><b>欄位</b>：<code>url</code> <code>scheme</code> <code>host</code> <code>domain</code>（主網域，如 ntu.edu.tw）<code>port</code> <code>path</code> <code>query</code>
+        <code>title</code> <code>folder</code> <code>account</code> <code>added_at</code> <code>page_summary</code> <code>col:&lt;key&gt;</code>（另一欄目前的值）</p>
+      <p><b>運算子</b>：<code>contains</code> <code>startswith</code> <code>endswith</code> <code>equals</code>（預設不分大小寫）
+        <code>in</code>（清單）<code>regex</code> <code>domain_is</code>（網域或其子網域）<code>ip_in</code>（IP／CIDR 清單，不查 DNS）
+        <code>folder_under</code>（資料夾路徑開頭）<code>has</code>（多選欄位含有）<code>empty</code> <code>not_empty</code> <code>before</code> <code>after</code>（加入日期）</p>
+      <p><b>動作</b>：<code>{"set": "分類"}</code>；可複選欄位也可 <code>{"add": ["分類A", "分類B"]}</code>。</p>
+      <p><b>rule_mode</b>：<code>first</code>（第一條符合的規則決定，除非該規則寫 <code>"stop": false</code>）或 <code>all</code>（所有符合的規則都套用，遇到 <code>"stop": true</code> 才停）。</p>
+      <p class="muted small">完整說明見專案內 docs/RULES.md。</p>
+    </div>
+    <div>
+<pre class="code-block">[
+  {"id": "lab-ip", "name": "實驗室內網",
+   "when": {"field": "url", "op": "contains", "value": "140.112.180.152"},
+   "then": {"set": "實驗室內網"}},
+  {"id": "ntu", "name": "台大",
+   "when": {"any": [
+     {"field": "host", "op": "ip_in", "value": ["140.112.0.0/16"]},
+     {"field": "host", "op": "domain_is", "value": "ntu.edu.tw"}]},
+   "then": {"set": "學校"}},
+  {"id": "gh", "name": "GitHub 開源專案（可複選欄位）",
+   "when": {"all": [
+     {"field": "host", "op": "domain_is", "value": "github.com"},
+     {"field": "col:topic", "op": "equals", "value": "程式開發"},
+     {"not": {"field": "folder", "op": "folder_under", "value": "Archive"}}]},
+   "then": {"add": ["開源專案"]}, "stop": false}
+]</pre>
+    </div>
+  </div>
+</details>
+<div id="rules-editor" class="rules-list"></div>
+
 <h3>目前定義摘要</h3>
 <div id="summary" class="schema-summary"></div>
 {% endblock %}

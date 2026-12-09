@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}變更紀錄 - Bookmark Tagger{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div style="flex: 1 1 520px;">
+    <h2>變更紀錄</h2>
+    <p class="muted">每次手動修改、AI 工作、套用規則、標籤定義遷移、回匯、刪除都會記在這裡。展開一批可看到每一格「原本 → 改成」，
+      勾選想要的項目再還原；之後又被改過的格子會標成衝突，預設略過。還原本身也會留下一筆紀錄，可以再還原回去。</p>
+  </div>
+  <button type="button" id="btn-purge" class="btn-outline-danger">清除 90 天前的紀錄</button>
+</div>
+
+<div class="card filter-card">
+<form class="filters" id="hist-filters">
+  <label>欄位
+    <select name="dim">
+      <option value="">全部</option>
+      {% for d in schema.dimensions %}<option value="{{ d.key }}">{{ d.key }}</option>{% endfor %}
+    </select></label>
+  <label class="search-box">書籤
+    <input type="search" name="bookmark" placeholder="書籤 # 或名稱 / 網址" size="22">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></label>
+  <label>動作來源
+    <select name="actor">
+      <option value="">全部</option>
+      {% for k, label in actors.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+    </select></label>
+  <label>從 <input type="date" name="from"></label>
+  <label>到 <input type="date" name="to"></label>
+  <label class="chk-inline"><input type="checkbox" name="show_reverted" checked> 顯示已還原</label>
+  <div class="filter-actions">
+    <button type="submit" class="btn-primary">篩選</button>
+    <button type="button" id="btn-clear-filters" class="btn-ghost">清除篩選</button>
+  </div>
+</form>
+</div>
+
+<div id="msg"></div>
+<p class="muted small" id="hist-meta"></p>
+<div id="batches" class="batch-list"></div>
+<div class="row" style="justify-content:center; margin-top: var(--s3);"><button type="button" id="btn-more" hidden>載入更多</button></div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='history.js') }}"></script>{% endblock %}

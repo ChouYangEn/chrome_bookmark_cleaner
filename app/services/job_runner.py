@@ -28,7 +28,7 @@ import uuid
 from .. import db as dbmod
 from ..llm.base import LLMError
 from ..schema_store import load_schema
-from . import classifier, llm_runtime, llm_settings, page_fetch, tags
+from . import history, llm_runtime, llm_settings, page_fetch, resolve, rules, tags
 
 ABORT_AFTER = 3          # stop when the first N calls fail, or N item errors in a row
 MAX_ERRORS_KEPT = 5
@@ -48,23 +48,39 @@ _cancelled: set[str] = set()
 # ------------------------------------------------------------------ public API
 def start_classify_job(app, dim_key=None, bookmark_ids=None, only_missing=True,
                        fetch_pages=False, overwrite_manual=False, *, run_sync=False,
-                       client=None, source=None, skip_items=0, retry_of=None) -> str:
+                       client=None, source=None, skip_items=0, retry_of=None,
+                       resolvers=None, lock=False, overwrite_locked=False, title=None) -> str:
     """Create a classify job and queue it (or run it inline with run_sync=True).
 
     ``app`` may be a Flask app or a config mapping. ``client`` overrides the
     LLM client (tests). ``source`` is an LLM source name/id (None = primary source).
     ``skip_items`` skips the first N items (resume of a stopped job that re-ran
-    everything, see retry_job)."""
+    everything, see retry_job).
+
+    ``resolvers`` (e.g. ["rules"] or ["ai"]) limits the per-column pipeline
+    (None = each column's own ``resolvers``).  A run without "ai" never builds an
+    LLM client and always runs inline (fast).  ``lock`` writes locked cells
+    (user-directed override); ``overwrite_locked`` (old name: ``overwrite_manual``)
+    lets the run change locked cells.  ``title`` names the history batch."""
     config = dict(app.config) if hasattr(app, "config") else dict(app)
+    if resolvers is not None:
+        resolvers = [r for r in resolvers if r in rules.RESOLVERS] or ["rules"]
     params = {
         "dim_key": dim_key or None,
         "bookmark_ids": [int(i) for i in bookmark_ids] if bookmark_ids else None,
         "only_missing": bool(only_missing),
         "fetch_pages": bool(fetch_pages),
-        "overwrite_manual": bool(overwrite_manual),
+        "overwrite_manual": bool(overwrite_manual or overwrite_locked),
+        "overwrite_locked": bool(overwrite_manual or overwrite_locked),
+        "resolvers": resolvers,
+        "lock": bool(lock),
         "source": source or None,
         "skip_items": max(0, int(skip_items or 0)),
     }
+    if title:
+        params["title"] = str(title)[:200]
+    if resolvers is not None and "ai" not in resolvers:
+        run_sync = True   # rules only: no LLM, finishes in milliseconds
     if retry_of:
         params["retry_of"] = retry_of
     job_id = uuid.uuid4().hex[:12]
@@ -106,7 +122,9 @@ def retry_job(app, job_id: str, source=None, *, run_sync=False) -> str:
         app, dim_key=p.get("dim_key"), bookmark_ids=p.get("bookmark_ids"),
         only_missing=p.get("only_missing", True), fetch_pages=p.get("fetch_pages", False),
         overwrite_manual=p.get("overwrite_manual", False), run_sync=run_sync,
-        source=source or old.get("source") or p.get("source"), skip_items=skip, retry_of=job_id)
+        source=source or old.get("source") or p.get("source"), skip_items=skip, retry_of=job_id,
+        resolvers=p.get("resolvers"), lock=p.get("lock", False),
+        overwrite_locked=p.get("overwrite_locked", False), title=p.get("title"))
 
 
 def cancel_job(db_path: str, job_id: str) -> bool:
@@ -188,8 +206,21 @@ def _is_cancelled(conn, job_id):
     return bool(row and row["status"] == "cancelled")
 
 
-def _build_items(conn, schema, params):
+def _overwrite_locked(params):
+    return bool(params.get("overwrite_locked") or params.get("overwrite_manual"))
+
+
+def _needs_ai(schema, params):
+    if params.get("resolvers") is not None:
+        return "ai" in params["resolvers"]
     dims = schema.get("dimensions", [])
+    if params.get("dim_key"):
+        dims = [d for d in dims if d["key"] == params["dim_key"]]
+    return any("ai" in rules.effective_resolvers(d) for d in dims)
+
+
+def _build_items(conn, schema, params):
+    dims = resolve.ordered_dims(schema.get("dimensions", []))
     if params.get("dim_key"):
         dims = [d for d in dims if d["key"] == params["dim_key"]]
     if params.get("bookmark_ids"):
@@ -211,12 +242,25 @@ def _build_items(conn, schema, params):
         for d in dims:
             t = cur.get(d["key"])
             if t:
-                if t["source"] == "manual" and not params.get("overwrite_manual"):
+                if t.get("locked") and not _overwrite_locked(params):
                     continue
                 if params.get("only_missing"):
                     continue
             items.append((b, d))
-    return items
+    return items, existing
+
+
+def _batch_title(schema, params, job_id):
+    if params.get("title"):
+        return f"{params['title']}（工作 {job_id[:4]}）"
+    res = params.get("resolvers")
+    what = ("套用規則" if res is not None and "ai" not in res
+            else "用 AI 重算並鎖定" if params.get("lock") and res == ["ai"]
+            else "AI 分類" if res == ["ai"] else "重新計算" if res else "AI 分類")
+    col = params.get("dim_key") or "全部欄位"
+    n = len(params.get("bookmark_ids") or [])
+    scope = f"，{n} 筆" if n else ""
+    return f"{what} {col}{scope}（工作 {job_id[:4]}）"
 
 
 class _Stop(Exception):
@@ -249,6 +293,7 @@ def _run_job(job_id, config, params, client=None):
     errors: list[str] = []
     n_err = n_unparsed = n_ok = 0
     own_client = client is None
+    batch_id = None
     try:
         if _is_cancelled(conn, job_id):
             return
@@ -258,11 +303,14 @@ def _run_job(job_id, config, params, client=None):
         src_name = params.get("source") or None
         try:
             schema = load_schema(config["SCHEMA_PATH"])
-            items = _build_items(conn, schema, params)
+            items, existing = _build_items(conn, schema, params)
             skip = int(params.get("skip_items") or 0)
             if skip:
                 items = items[skip:]
-            if own_client:
+            use_ai = _needs_ai(schema, params)
+            if not use_ai:
+                own_client, client, src_name = False, None, None
+            elif own_client:
                 client, src = llm_runtime.build_client(config, src_name)
                 src_name = src["name"]
         except LLMError as e:
@@ -273,11 +321,18 @@ def _run_job(job_id, config, params, client=None):
             return
         tried = [src_name] if src_name else []
         conn.execute("UPDATE jobs SET total=?, source=? WHERE id=?", (len(items), src_name, job_id))
+        batch_id = history.create_batch(
+            conn, "ai_job" if use_ai else "rules", _batch_title(schema, params, job_id), job_id=job_id)
+        conn.history_batch = batch_id
         conn.commit()
+        live = {bid: dict(cells) for bid, cells in existing.items()}
+        overwrite_locked = _overwrite_locked(params)
+        run_resolvers = params.get("resolvers")
+        rstats: dict = {}
 
         def on_retry(attempt, tokens):
             _note(conn, job_id, f"模型沒回出字，正在用更大的上限重試（第 {attempt} 次，max_tokens={tokens}）")
-        if hasattr(client, "on_retry"):
+        if client is not None and hasattr(client, "on_retry"):
             client.on_retry = on_retry
 
         retry_delay = float(config.get("LLM_RETRY_DELAY", 3) or 0)
@@ -292,14 +347,15 @@ def _run_job(job_id, config, params, client=None):
                 _finish(conn, job_id, "cancelled", _err_text(errors, n_err, n_unparsed))
                 return
             summary = b["page_summary"]
-            if params.get("fetch_pages") and not summary:
+            if use_ai and params.get("fetch_pages") and not summary:
                 if b["id"] not in summaries:
                     summaries[b["id"]] = page_fetch.fetch_and_cache(conn, b["id"], b["url"])
                 summary = summaries[b["id"]]
             calls += 1
             try:
                 try:
-                    value, conf = classifier.classify(client, d, b, summary, raise_errors=True)
+                    res = resolve.resolve_cell(b, d, live.get(b["id"], {}), client, run_resolvers,
+                                               summary=summary, stats=rstats)
                 except LLMError as e:
                     kind = e.kind_hint
                     if e.code == "context_length_exceeded" or kind not in STOP_KINDS | WAIT_KINDS | RETRY_KINDS:
@@ -357,20 +413,27 @@ def _run_job(job_id, config, params, client=None):
                              (src_name, f"「{prev}」失敗（{e.message or e}），已依設定自動改用「{src_name}」", job_id))
                 conn.commit()
                 continue
-            # success (value may be None = could not parse the answer)
+            # success (res None = nothing decided, e.g. AI answer could not be parsed)
             consecutive = waits = transient = 0
-            if value is None:
-                n_unparsed += 1
-            else:
-                # re-check manual right before writing (user may have edited meanwhile)
-                if not params.get("overwrite_manual"):
-                    row = conn.execute("SELECT source FROM tags WHERE bookmark_id=? AND dim_key=?",
-                                       (b["id"], d["key"])).fetchone()
-                    if row and row["source"] == "manual":
-                        value = None
-                if value is not None:
-                    tags.set_tag(conn, b["id"], d["key"], value, source="ai", confidence=conf)
-                    n_ok += 1
+            n_unparsed = rstats.get("unparsed", 0)
+            # re-read the cell right before writing (the user may have edited / locked it meanwhile)
+            current = tags.read_cell(conn, b["id"], d["key"])
+            action, res = resolve.decide_write(current, res, overwrite_locked=overwrite_locked)
+            if action == "write":
+                tags.set_tag(conn, b["id"], d["key"], res.value, source=res.source,
+                             confidence=res.confidence, locked=bool(params.get("lock")),
+                             rule_id=res.rule_id)
+                n_ok += 1
+            elif action == "clear":
+                tags.clear_tag(conn, b["id"], d["key"])
+            if action != "keep":
+                cell = tags.read_cell(conn, b["id"], d["key"])
+                cells = live.setdefault(b["id"], {})
+                if cell:
+                    cell["values"] = tags.decode_value(cell["value"])
+                    cells[d["key"]] = cell
+                else:
+                    cells.pop(d["key"], None)
             i += 1
             conn.execute("UPDATE jobs SET done=?, note=CASE WHEN note LIKE '模型沒回出字%' THEN NULL ELSE note END "
                          "WHERE id=?", (i, job_id))
@@ -378,7 +441,14 @@ def _run_job(job_id, config, params, client=None):
         _finish(conn, job_id, "done", _err_text(errors, n_err, n_unparsed))
     finally:
         _cancelled.discard(job_id)
-        if own_client:
+        if batch_id is not None:
+            conn.history_batch = None
+            try:
+                history.finalize_batch(conn, batch_id)
+                conn.commit()
+            except Exception:  # noqa: BLE001
+                pass
+        if own_client and client is not None:
             llm_runtime.close_client(client)
         conn.close()
 

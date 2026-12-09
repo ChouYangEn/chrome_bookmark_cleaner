@@ -25,9 +25,14 @@ app/blueprints/
     jobs.py                /api/jobs*  (classify, retry, cancel)
     settings.py            /settings (LLM 設定) and /api/llm/* (settings, test, models, profiles, slot, stats)
     clusters.py            /clusters, /api/clusters*  (Agent C)
+    rules.py               /api/rules/preview (dry-run of a column's rules)
+    history.py             /history 變更紀錄 and /api/history/* (batches, restore preview/apply, purge)
 app/services/
     bookmark_import.py     parse Netscape HTML + Chrome JSON  (A)
-    tags.py                tag read/write/rename/delete helpers (A owns; B, C use)
+    tags.py                tag read/write/rename/delete/lock helpers; every change is logged to history
+    rules.py               declarative rule engine (pure, no Flask): fields, ops, validation, col: topo order
+    resolve.py             per-cell pipeline: locked > rules > ai > default (resolve_cell, decide_write)
+    history.py             change_batches/change_log: batch context, logging, conflict-aware restore
     schema_diff.py         diff old/new schema → migration proposals (B)
     classifier.py          build prompt, call LLM, parse answer (B)
     job_runner.py          background thread jobs with progress + LLM failure policy (kind_hint)
@@ -44,7 +49,7 @@ app/llm/
     llmop_adapter.py       llmop_profile: llmop.sdk Client.from_profile (per job; re-create on link_changed)
     presets.py             legacy LM Studio / Ollama presets (seeding)
     __init__.py            get_llm_client(source_dict | legacy_config) factory
-app/templates/base.html    shared layout with nav: 表格 | 匯入 | 標籤定義 | LLM 設定 | 分群顯示 | 匯出
+app/templates/base.html    shared layout with nav: 表格 | 匯入 | 標籤定義 | LLM 設定 | 分群顯示 | 匯出 | 變更紀錄
 data/schema.json           the injected tag schema (editable on /schema)
 data/app.db                sqlite (gitignored; tables bookmarks, tags, jobs, llm_calls)
 data/llm_settings.json     per-user LLM sources (gitignored; may hold an API key typed in the UI)
@@ -63,10 +68,16 @@ tags(
   bookmark_id INTEGER REFERENCES bookmarks(id) ON DELETE CASCADE,
   dim_key TEXT NOT NULL,
   value TEXT NOT NULL,          -- category name; multi-valued dims store a JSON list string
-  source TEXT NOT NULL,         -- 'ai' | 'manual'
+  source TEXT NOT NULL,         -- 'manual' | 'rule' | 'ai' | 'default'
   confidence REAL NULL,
   updated_at TEXT NOT NULL,
+  rule_id TEXT NULL,            -- rule id(s) behind a 'rule' value
+  locked INTEGER NOT NULL DEFAULT 0,  -- 1 = user decision; normal runs skip it (manual edits are always locked)
   PRIMARY KEY(bookmark_id, dim_key))
+change_batches(id, ts, actor, title, job_id, count, note)          -- see docs/HISTORY.md
+change_log(id, batch_id, ts, kind tag|bookmark|schema, bookmark_id, dim_key,
+           old_value/old_source/old_locked/old_rule_id/old_confidence,
+           new_value/new_source/new_locked/new_rule_id/new_confidence, reverted_by)
 jobs(
   id TEXT PK, kind TEXT, params TEXT(JSON), status TEXT,  -- queued|running|done|failed|cancelled
   total INTEGER, done INTEGER, error TEXT, created_at TEXT, finished_at TEXT)
@@ -95,6 +106,18 @@ Fixed columns in the table: 網址 url, 名稱 title, 資料夾 folder, 帳號 a
 ```
 Category identity = name (within a dimension). Dimension identity = key.
 
+Schema v2 (backward compatible; validate_schema fills defaults and sets version 2) adds per dimension:
+`type` ("category"), `resolvers` (default ["rules","ai"] if rules else ["ai"]), `rules` (≤500),
+`rule_mode` ("first" | "all"), `default` (category name or null). Rules are validated on save
+(unique ids, existing categories, depth ≤ 8, regex ≤ 500 chars and compiles, no col: cycles).
+Syntax, fields, ops and precedence: docs/RULES.md.
+
+## Precedence & locks
+locked cell (any source) > rules > ai > default. Manual edits are locked. Jobs, schema reruns and
+rule applies skip locked cells unless `overwrite_locked` (old name `overwrite_manual`). A `rule` cell whose
+rule no longer matches is cleared and falls through. User-directed override: classify with
+`resolvers:["ai"], lock:true` (table 「勾選列動作」) writes ai+locked, so later rule runs keep it.
+
 ## Schema change → migration flow (Agent B)
 1. /schema page edits JSON (textarea + per-dimension form is optional).
 2. On save, frontend POSTs `/api/schema/diff` {new_schema} → server returns
@@ -115,13 +138,16 @@ Category identity = name (within a dimension). Dimension identity = key.
 
 ## Jobs API (Agent B)
 - POST `/api/jobs/classify` {dim_key?: str|null, bookmark_ids?: [int]|null,
-  only_missing: bool=true, fetch_pages: bool=false, source?: LLM source name} → {job_id}
+  only_missing: bool=true, fetch_pages: bool=false, source?: LLM source name,
+  resolvers?: ["rules"|"ai"], lock?: bool, overwrite_locked?: bool} → {job_id}
+  (no "ai" in resolvers → no LLM client, runs inline; GET job adds `batch` = its history batch)
   (dim_key null = all dimensions; this is what “重新執行此欄位” calls with only_missing=false)
 - GET `/api/jobs/<id>` → job row (+ `source`, `note`, `failure` {kind_hint, code, message, source, retry_after},
   and when failed: `fallback_options` [source names], `can_retry`); GET `/api/jobs` → recent jobs
 - POST `/api/jobs/<id>/retry` {source?} → {job_id}: resume a stopped job (same or explicitly chosen source)
 - POST `/api/jobs/<id>/cancel`
-Manual tags (source='manual') are never overwritten by AI unless `overwrite_manual: true`.
+Locked cells (all manual tags) are never overwritten unless `overwrite_locked: true` (`overwrite_manual` still accepted).
+- POST `/api/rules/preview`, POST `/api/table/lock`, `/api/history/*`: see docs/RULES.md and docs/HISTORY.md.
 
 ## LLM interface (app/llm/base.py)
 ```python
@@ -146,7 +172,10 @@ auto_fallback (never for trust). Every chat attempt is logged to `llm_calls` (no
 ## Tag helpers (app/services/tags.py — Agent A)
 ```python
 get_tags(db, bookmark_ids=None) -> dict[int, dict[str, dict]]   # {bid: {dim: {value, source, confidence}}}
-set_tag(db, bookmark_id, dim_key, value, source='manual', confidence=None)
+set_tag(db, bookmark_id, dim_key, value, source='manual', confidence=None, *, locked=None, rule_id=None)
+write_cell(db, bookmark_id, dim_key, state|None)   # exact state (used by restore)
+set_locked(db, bookmark_id, dim_key, locked) -> bool
+# wrap writes in `with history.batch(db, actor, title): ...` to group them in 變更紀錄
 clear_tag(db, bookmark_id, dim_key)
 rename_value(db, dim_key, old, new) -> int     # handles JSON-list values too
 clear_value(db, dim_key, value) -> int

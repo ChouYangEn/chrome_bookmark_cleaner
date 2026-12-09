@@ -1,6 +1,8 @@
 """Diff two tag schemas and apply the resulting tag migrations."""
 import copy
+import json
 
+from . import rules as rules_mod
 from . import tags
 
 
@@ -13,7 +15,8 @@ def diff_schema(old: dict, new: dict) -> dict:
     {"dimensions_added": [k], "dimensions_removed": [k],
      "categories": {dim_key: {"added": [n], "removed": [n],
                               "renamed": [[old, new]], "criteria_changed": [n]}},
-     "question_changed": [k]}
+     "question_changed": [k],
+     "rules_changed": [k], "resolvers_changed": [k], "default_changed": [k]}   # v2 keys, only when non-empty
 
     ``categories`` only lists dimensions present in both schemas that have at
     least one category change. ``question_changed`` covers question,
@@ -28,6 +31,9 @@ def diff_schema(old: dict, new: dict) -> dict:
         "dimensions_removed": [k for k in od if k not in nd],
         "categories": {},
         "question_changed": [],
+        "rules_changed": [],
+        "resolvers_changed": [],
+        "default_changed": [],
     }
     for key, ndim in nd.items():
         odim = od.get(key)
@@ -36,6 +42,12 @@ def diff_schema(old: dict, new: dict) -> dict:
         if any((odim.get(f) or "") != (ndim.get(f) or "") for f in ("question", "description")) \
                 or bool(odim.get("multi")) != bool(ndim.get("multi")):
             out["question_changed"].append(key)
+        if _rules_sig(odim) != _rules_sig(ndim):
+            out["rules_changed"].append(key)
+        if rules_mod.effective_resolvers(odim) != rules_mod.effective_resolvers(ndim):
+            out["resolvers_changed"].append(key)
+        if (odim.get("default") or None) != (ndim.get("default") or None):
+            out["default_changed"].append(key)
 
         ocats = [c for c in odim.get("categories", []) if c.get("name")]
         ncats = [c for c in ndim.get("categories", []) if c.get("name")]
@@ -73,7 +85,15 @@ def diff_schema(old: dict, new: dict) -> dict:
         if added or removed or renamed or crit_changed:
             out["categories"][key] = {"added": added, "removed": removed,
                                       "renamed": renamed, "criteria_changed": crit_changed}
+    for k in ("rules_changed", "resolvers_changed", "default_changed"):
+        if not out[k]:   # v2 keys: only present when something changed (v1 shape unchanged)
+            del out[k]
     return out
+
+
+def _rules_sig(dim):
+    return json.dumps([dim.get("rules") or [], dim.get("rule_mode") or "first"],
+                      ensure_ascii=False, sort_keys=True)
 
 
 def strip_renames(schema: dict) -> dict:
@@ -90,11 +110,12 @@ def apply_actions(db, actions, *, commit=True) -> dict:
     """Apply rename / clear_value / drop_dim actions in one transaction.
 
     ``rerun`` actions are not DB operations; their dim keys are returned in
-    ``result["rerun"]`` for the caller to start jobs. Returns
+    ``result["rerun"]`` for the caller to start jobs (optional per-action
+    ``resolvers``, e.g. ["rules"], in ``result["rerun_resolvers"][dim]``). Returns
     {"renamed": n, "cleared": n, "dropped": n, "rerun": [dim_key]}.
     Raises ValueError on a malformed action (nothing is applied).
     """
-    result = {"renamed": 0, "cleared": 0, "dropped": 0, "rerun": []}
+    result = {"renamed": 0, "cleared": 0, "dropped": 0, "rerun": [], "rerun_resolvers": {}}
     try:
         for a in actions or []:
             t = a.get("type")
@@ -114,8 +135,16 @@ def apply_actions(db, actions, *, commit=True) -> dict:
             elif t == "rerun":
                 if dim not in result["rerun"]:
                     result["rerun"].append(dim)
+                res = a.get("resolvers")
+                if res is not None:
+                    if not isinstance(res, list) or not res or \
+                            any(r not in rules_mod.RESOLVERS for r in res):
+                        raise ValueError(f"rerun 的 resolvers 無效: {a}")
+                    result["rerun_resolvers"][dim] = res
             else:
                 raise ValueError(f"未知的 action type: {t}")
+        if not result["rerun_resolvers"]:
+            del result["rerun_resolvers"]
         if commit:
             db.commit()
     except Exception:

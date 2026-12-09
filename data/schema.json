@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "dimensions": [
     {
       "key": "topic",
@@ -8,13 +8,41 @@
       "multi": false,
       "weight": 1.0,
       "categories": [
-        {"name": "程式開發", "criteria": "程式語言、框架、API 文件、GitHub 專案、開發工具"},
-        {"name": "AI / 機器學習", "criteria": "LLM、模型、論文、AI 工具與服務"},
-        {"name": "設計", "criteria": "UI/UX、字型、配色、素材、設計工具"},
-        {"name": "商業 / 理財", "criteria": "創業、行銷、投資、財經新聞"},
-        {"name": "學習 / 知識", "criteria": "課程、百科、教學文章（非程式）"},
-        {"name": "娛樂 / 生活", "criteria": "影音、遊戲、購物、美食、旅遊"},
-        {"name": "其他", "criteria": "都不符合時"}
+        {
+          "name": "程式開發",
+          "criteria": "程式語言、框架、API 文件、GitHub 專案、開發工具"
+        },
+        {
+          "name": "AI / 機器學習",
+          "criteria": "LLM、模型、論文、AI 工具與服務"
+        },
+        {
+          "name": "設計",
+          "criteria": "UI/UX、字型、配色、素材、設計工具"
+        },
+        {
+          "name": "商業 / 理財",
+          "criteria": "創業、行銷、投資、財經新聞"
+        },
+        {
+          "name": "學習 / 知識",
+          "criteria": "課程、百科、教學文章（非程式）"
+        },
+        {
+          "name": "娛樂 / 生活",
+          "criteria": "影音、遊戲、購物、美食、旅遊"
+        },
+        {
+          "name": "其他",
+          "criteria": "都不符合時"
+        }
+      ],
+      "type": "category",
+      "rules": [],
+      "rule_mode": "first",
+      "default": null,
+      "resolvers": [
+        "ai"
       ]
     },
     {
@@ -24,12 +52,37 @@
       "multi": false,
       "weight": 0.7,
       "categories": [
-        {"name": "文件 / 參考", "criteria": "官方文件、規格、API reference、wiki"},
-        {"name": "文章 / 部落格", "criteria": "單篇文章、新聞、部落格"},
-        {"name": "工具 / 服務", "criteria": "可直接使用的線上工具、SaaS、網站應用"},
-        {"name": "影片 / 課程", "criteria": "YouTube、線上課程平台"},
-        {"name": "程式碼庫", "criteria": "GitHub/GitLab repo、套件頁面"},
-        {"name": "社群 / 討論", "criteria": "論壇、Reddit、Stack Overflow、社群媒體"}
+        {
+          "name": "文件 / 參考",
+          "criteria": "官方文件、規格、API reference、wiki"
+        },
+        {
+          "name": "文章 / 部落格",
+          "criteria": "單篇文章、新聞、部落格"
+        },
+        {
+          "name": "工具 / 服務",
+          "criteria": "可直接使用的線上工具、SaaS、網站應用"
+        },
+        {
+          "name": "影片 / 課程",
+          "criteria": "YouTube、線上課程平台"
+        },
+        {
+          "name": "程式碼庫",
+          "criteria": "GitHub/GitLab repo、套件頁面"
+        },
+        {
+          "name": "社群 / 討論",
+          "criteria": "論壇、Reddit、Stack Overflow、社群媒體"
+        }
+      ],
+      "type": "category",
+      "rules": [],
+      "rule_mode": "first",
+      "default": null,
+      "resolvers": [
+        "ai"
       ]
     },
     {
@@ -39,10 +92,29 @@
       "multi": false,
       "weight": 0.5,
       "categories": [
-        {"name": "常用工具", "criteria": "會反覆使用的網站"},
-        {"name": "稍後閱讀", "criteria": "一次性閱讀的內容"},
-        {"name": "參考資料", "criteria": "需要時查閱"},
-        {"name": "靈感收藏", "criteria": "作品、案例、素材"}
+        {
+          "name": "常用工具",
+          "criteria": "會反覆使用的網站"
+        },
+        {
+          "name": "稍後閱讀",
+          "criteria": "一次性閱讀的內容"
+        },
+        {
+          "name": "參考資料",
+          "criteria": "需要時查閱"
+        },
+        {
+          "name": "靈感收藏",
+          "criteria": "作品、案例、素材"
+        }
+      ],
+      "type": "category",
+      "rules": [],
+      "rule_mode": "first",
+      "default": null,
+      "resolvers": [
+        "ai"
       ]
     }
   ]

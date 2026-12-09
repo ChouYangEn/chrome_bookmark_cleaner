@@ -3,6 +3,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from ..db import get_db
 from ..services.bookmark_import import ImportFormatError, insert_bookmarks, parse_bookmarks
+from ..services import history
 
 bp = Blueprint("importer", __name__)
 
@@ -51,8 +52,8 @@ def import_submit():
 def clear_all():
     db = get_db()
     n = db.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0]
-    db.execute("DELETE FROM tags")
-    db.execute("DELETE FROM bookmarks")
+    with history.batch(db, "delete", "清空所有資料"):
+        history.delete_all_bookmarks(db)
     db.commit()
     flash(f"已清空所有資料（刪除 {n} 筆書籤與其標籤）")
     return redirect(url_for("importer.import_page"))

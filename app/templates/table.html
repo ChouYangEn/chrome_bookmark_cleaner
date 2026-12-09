@@ -5,6 +5,15 @@
   {%- set nd = 'desc' if active and p.dir == 'asc' else 'asc' -%}
   <th><a href="{{ url_with(sort=col, dir=nd, page=None) }}">{{ label }}{% if active %} {{ '▲' if p.dir == 'asc' else '▼' }}{% endif %}</a></th>
 {%- endmacro %}
+{% macro src_tip(t) -%}
+  {%- if not t -%}未標記
+  {%- else -%}
+  來源：{{ {'ai': 'AI', 'manual': '手動', 'rule': '規則', 'default': '預設值'}.get(t.source, t.source) }}
+  {%- if t.source == 'rule' and t.rule_id %}（{{ t.rule_id }}）{% endif %}
+  {%- if t.confidence is not none %} · 信心 {{ '%.2f' % t.confidence }}{% endif %}
+  {%- if t.locked %} · 🔒 已鎖定（一般重算不會更動）{% else %} · 未鎖定{% endif %}
+  {%- endif -%}
+{%- endmacro %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -36,6 +45,11 @@
       {% for c in d.categories %}<option value="{{ c.name }}" {% if p.dim_filters.get(d.key) == c.name %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
     </select></label>
   {% endfor %}
+  <label>來源
+    <select name="f_source">
+      <option value="">全部</option>
+      {% for k, label in SOURCE_FILTERS.items() %}<option value="{{ k }}" {% if p.source == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
   <label>每頁
     <select name="page_size">{% for s in page_sizes %}<option value="{{ s }}" {% if s == p.page_size %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
   <input type="hidden" name="sort" value="{{ p.sort }}"><input type="hidden" name="dir" value="{{ p.dir }}">
@@ -49,6 +63,22 @@
 <div class="toolbar">
   <button type="button" id="btn-ai-missing" class="btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>AI 分類全部空白欄位</button>
   <button type="button" id="btn-ai-selected">對勾選列執行 AI</button>
+  <details class="menu" id="sel-menu">
+    <summary class="btn">勾選列動作 <span id="sel-count" class="badge">0</span> ▾</summary>
+    <div class="menu-panel">
+      <div class="menu-head muted small">對勾選的書籤，在下列欄位：</div>
+      <label class="field">欄位
+        <select id="sel-dim">
+          <option value="">全部欄位</option>
+          {% for d in schema.dimensions %}<option value="{{ d.key }}">{{ d.key }} — {{ d.question }}</option>{% endfor %}
+        </select></label>
+      <button type="button" class="menu-item" data-action="ai-lock"><b>用 AI 重算並鎖定（覆蓋規則）</b><span class="muted small">結果標為 AI＋🔒，之後套用規則也不會改回</span></button>
+      <button type="button" class="menu-item" data-action="rules"><b>只套用規則</b><span class="muted small">不呼叫 AI；規則不再符合的「規則」格會清空</span></button>
+      <button type="button" class="menu-item" data-action="default"><b>依預設流程重算</b><span class="muted small">規則 → AI → 預設值</span></button>
+      <button type="button" class="menu-item" data-action="unlock"><b>解除鎖定（交回規則／AI）</b><span class="muted small">解鎖後立即套用規則</span></button>
+      <label class="menu-opt"><input type="checkbox" id="opt-overwrite-locked"> 也覆蓋已鎖定的格子</label>
+    </div>
+  </details>
   <label><input type="checkbox" id="opt-fetch-pages"> 抓取網頁標題/描述 (較慢)</label>
   <span class="job-box"><progress id="job-progress" max="1" value="0" hidden></progress><span id="job-status" class="muted"></span></span>
   <span class="spacer"></span>
@@ -66,7 +96,7 @@
 
 <div class="table-meta">
   <p class="muted">共 <b>{{ total }}</b> 筆{% if total != grand_total %}（全部 {{ grand_total }} 筆）{% endif %}，第 {{ p.page }} / {{ pages }} 頁。</p>
-  <span class="legend"><span class="badge badge-ai">AI 標記</span><span class="badge badge-manual">手動標記</span>滑鼠停留可看信心值</span>
+  <span class="legend"><span class="badge badge-rule">規則</span><span class="badge badge-ai">AI 標記</span><span class="badge badge-manual">手動標記</span><span class="badge">🔒 已鎖定</span>滑鼠停留可看來源、規則與信心值</span>
   {{ pager() }}
 </div>
 
@@ -85,7 +115,8 @@
       <div class="dim-q">{{ d.question }}</div>
       <div class="muted small">{{ d.key }}{% if d.multi %} (多選){% endif %}</div>
       <div class="dim-actions">
-        <button type="button" class="btn-rerun small" data-dim="{{ d.key }}" title="對所有書籤重新執行此欄位（不覆寫手動標記）">重新執行此欄</button>
+        <button type="button" class="btn-rerun small" data-dim="{{ d.key }}" title="對所有書籤重新執行此欄位（規則 → AI；不覆寫已鎖定的格子）">重新執行此欄</button>
+        {% if d.rules %}<button type="button" class="btn-rules small" data-dim="{{ d.key }}" title="只套用此欄位的規則（不呼叫 AI，立即完成）">套用規則</button>{% endif %}
         <button type="button" class="btn-fill small" data-dim="{{ d.key }}">補齊空白</button>
       </div>
     </th>
@@ -95,7 +126,7 @@
   {% for r in rows %}
   <tr data-id="{{ r.id }}">
     <td><input type="checkbox" class="row-chk" value="{{ r.id }}"></td>
-    <td>{{ r.id }}</td>
+    <td class="id-cell">{{ r.id }}<a class="hist-link" href="/history?bookmark={{ r.id }}" title="這筆書籤的變更紀錄">歷史</a></td>
     <td class="title-cell" title="{{ r.title or r.url }}"><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title or r.url }}</a></td>
     <td class="url-cell" title="{{ r.url }}">{{ r.url }}</td>
     <td class="folder-cell" title="{{ r.folder or '' }}">{{ r.folder or '' }}</td>
@@ -104,8 +135,8 @@
     {% for d in schema.dimensions %}
       {% set t = r.tags.get(d.key) %}
       {% set cls = t.source if t else '' %}
-      {% set tip = ('來源：' ~ ('AI' if t.source == 'ai' else '手動') ~ ((' · 信心 %.2f' % t.confidence) if t.confidence is not none else '')) if t else '未標記' %}
-      <td class="tag-cell {{ cls }}" data-dim="{{ d.key }}" title="{{ tip }}">
+      <td class="tag-cell {{ cls }}{% if t and t.locked %} locked{% endif %}" data-dim="{{ d.key }}" title="{{ src_tip(t) }}">
+      <button type="button" class="lock-btn" aria-label="鎖定 / 解除鎖定" title="{{ '已鎖定：點一下解除鎖定' if t and t.locked else '點一下鎖定（之後的重算不會更動）' }}" {% if not t %}hidden{% endif %}>{{ '🔒' if t and t.locked else '🔓' }}</button>
       {% if d.multi %}
         {% set vals = t['values'] if t else [] %}
         <details class="multi-edit">

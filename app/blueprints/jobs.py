@@ -2,7 +2,7 @@
 from flask import Blueprint, current_app, jsonify, request
 
 from ..db import get_db
-from ..services import job_runner, llm_settings
+from ..services import history, job_runner, llm_settings, rules
 
 bp = Blueprint("jobs", __name__)
 
@@ -34,6 +34,13 @@ def classify():
         ids = [int(i) for i in ids] if ids else None
     except (TypeError, ValueError):
         return jsonify(error="bookmark_ids 必須是整數陣列"), 400
+    resolvers = data.get("resolvers")
+    if resolvers is not None:
+        if isinstance(resolvers, str):
+            resolvers = [resolvers]
+        if not isinstance(resolvers, list) or not resolvers or \
+                any(r not in rules.RESOLVERS for r in resolvers):
+            return jsonify(error=f"resolvers 必須是 {list(rules.RESOLVERS)} 的子集合"), 400
     job_id = job_runner.start_classify_job(
         current_app._get_current_object(),
         dim_key=data.get("dim_key") or None,
@@ -41,6 +48,10 @@ def classify():
         only_missing=_bool(data.get("only_missing"), True),
         fetch_pages=_bool(data.get("fetch_pages"), False),
         overwrite_manual=_bool(data.get("overwrite_manual"), False),
+        overwrite_locked=_bool(data.get("overwrite_locked"), False),
+        resolvers=resolvers,
+        lock=_bool(data.get("lock"), False),
+        title=data.get("title") or None,
         run_sync=bool(current_app.config.get("JOBS_RUN_SYNC")),
         source=(data.get("source") or None),
     )
@@ -68,6 +79,7 @@ def get_job(job_id):
     job = job_runner.get_job(get_db(), job_id)
     if not job:
         return jsonify(error="找不到工作"), 404
+    job["batch"] = history.batch_for_job(get_db(), job_id)
     return jsonify(_with_options(job))
 
 

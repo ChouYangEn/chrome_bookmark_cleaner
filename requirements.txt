@@ -8,3 +8,4 @@ openpyxl>=3.1         # optional: XLSX export / re-import on /export
 # Optional: only for LLM_BACKEND=llmop with LLMOP_PROFILE (SDK mode). Not on PyPI:
 # pip install "localllm-outsider-provider[sdk] @ https://github.com/ChouYangEn/LocalLLMOutsiderProvider/releases/download/v0.4.0a4/localllm_outsider_provider-0.4.0a4-py3-none-any.whl"
 # or from a local checkout: pip install "../localllmoutsiderprovider[sdk]"
+regex>=2023.0         # optional: rule regexes get a 0.1 s match timeout (without it, risky patterns are refused)

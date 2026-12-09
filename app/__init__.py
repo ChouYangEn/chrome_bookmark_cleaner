@@ -21,4 +21,7 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(clusters.bp)
     app.register_blueprint(settings.bp)
     from .blueprints import exporter; app.register_blueprint(exporter.bp)
+    from .blueprints import history, rules
+    app.register_blueprint(rules.bp)
+    app.register_blueprint(history.bp)
     return app

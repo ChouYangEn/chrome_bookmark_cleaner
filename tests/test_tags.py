@@ -22,7 +22,8 @@ def test_set_get_and_clear(db):
     T.set_tag(db, 2, "topic", "程式開發")
     tags = T.get_tags(db)
     assert tags[1]["topic"] == {"value": "設計", "values": ["設計"], "source": "ai",
-                                "confidence": 0.8, "updated_at": tags[1]["topic"]["updated_at"]}
+                                "confidence": 0.8, "updated_at": tags[1]["topic"]["updated_at"],
+                                "rule_id": None, "locked": False}
     assert tags[2]["topic"]["source"] == "manual"
     assert set(T.get_tags(db, [2])) == {2}
     assert T.get_tags(db, []) == {}

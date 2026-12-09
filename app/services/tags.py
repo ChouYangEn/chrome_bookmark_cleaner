@@ -4,6 +4,13 @@ Storage model (table ``tags``): one row per (bookmark_id, dim_key).
 ``value`` holds the category name; for multi-valued dimensions it holds a
 JSON list string such as ``'["A", "B"]'``.
 
+Every real change is recorded in the change history (services/history.py)
+under the connection's active batch; no-op writes are not recorded.
+
+Cell state: ``source`` is manual | rule | ai | default; ``locked`` = 1 marks a
+user decision that normal runs (jobs, rule applies, schema reruns) never
+change; ``rule_id`` names the rule(s) behind a ``rule`` value.
+
 All mutating helpers commit by default.  Pass ``commit=False`` to run several
 helpers inside one caller-managed transaction (then call ``db.commit()``
 yourself, or ``db.rollback()`` on error).
@@ -15,6 +22,7 @@ import sqlite3
 from typing import Iterable
 
 from ..db import now_iso
+from . import history
 
 
 # ---------------------------------------------------------------- value codec
@@ -70,17 +78,20 @@ def is_list_value(value: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------- read
+_COLS = "bookmark_id, dim_key, value, source, confidence, updated_at, rule_id, locked"
+
+
 def get_tags(db: sqlite3.Connection, bookmark_ids: Iterable[int] | None = None
              ) -> dict[int, dict[str, dict]]:
-    """Return ``{bookmark_id: {dim_key: {value, values, source, confidence, updated_at}}}``.
+    """Return ``{bookmark_id: {dim_key: {value, values, source, confidence,
+    updated_at, rule_id, locked}}}``.
 
     ``value`` is the raw stored string (JSON list string for multi dims);
     ``values`` is always a list of category names (convenience).
     ``bookmark_ids=None`` returns tags for every bookmark.  Bookmarks without
     any tag are absent from the result.
     """
-    sql = "SELECT bookmark_id, dim_key, value, source, confidence, updated_at FROM tags"
-    params: list = []
+    sql = f"SELECT {_COLS} FROM tags"
     if bookmark_ids is not None:
         ids = [int(i) for i in bookmark_ids]
         if not ids:
@@ -95,7 +106,7 @@ def get_tags(db: sqlite3.Connection, bookmark_ids: Iterable[int] | None = None
             _collect(rows, result)
         return result
     result = {}
-    _collect(db.execute(sql, params).fetchall(), result)
+    _collect(db.execute(sql).fetchall(), result)
     return result
 
 
@@ -107,43 +118,104 @@ def _collect(rows, result):
             "source": r[3],
             "confidence": r[4],
             "updated_at": r[5],
+            "rule_id": r[6],
+            "locked": bool(r[7]),
         }
 
 
+def read_cell(db, bookmark_id: int, dim_key: str) -> dict | None:
+    """Current state of one cell: {value, source, locked, rule_id, confidence} or None."""
+    r = db.execute("SELECT value, source, locked, rule_id, confidence FROM tags "
+                   "WHERE bookmark_id=? AND dim_key=?", (int(bookmark_id), dim_key)).fetchone()
+    if not r:
+        return None
+    return {"value": r[0], "source": r[1], "locked": bool(r[2]), "rule_id": r[3], "confidence": r[4]}
+
+
 # --------------------------------------------------------------------- write
+def write_cell(db, bookmark_id: int, dim_key: str, state: dict | None,
+               *, commit: bool = True) -> bool:
+    """Set a cell to an exact state (value already encoded, source, locked,
+    rule_id, confidence) or delete it (``state=None``).  Logged.  Returns
+    True when something changed."""
+    bid = int(bookmark_id)
+    old = read_cell(db, bid, dim_key)
+    if state is None or state.get("value") in (None, ""):
+        if old is None:
+            return False
+        history.log_tag(db, bid, dim_key, old, None)
+        db.execute("DELETE FROM tags WHERE bookmark_id=? AND dim_key=?", (bid, dim_key))
+    else:
+        new = {"value": state["value"], "source": state.get("source") or "manual",
+               "locked": int(bool(state.get("locked"))), "rule_id": state.get("rule_id"),
+               "confidence": state.get("confidence")}
+        changed = history.log_tag(db, bid, dim_key, old, new)
+        if not changed and old is not None and old.get("confidence") == new["confidence"]:
+            return False
+        db.execute(
+            """INSERT INTO tags(bookmark_id, dim_key, value, source, confidence, updated_at, rule_id, locked)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(bookmark_id, dim_key) DO UPDATE SET
+                 value=excluded.value, source=excluded.source,
+                 confidence=excluded.confidence, updated_at=excluded.updated_at,
+                 rule_id=excluded.rule_id, locked=excluded.locked""",
+            (bid, dim_key, new["value"], new["source"], new["confidence"], now_iso(),
+             new["rule_id"], new["locked"]),
+        )
+    if commit:
+        db.commit()
+    return True
+
+
 def set_tag(db: sqlite3.Connection, bookmark_id: int, dim_key: str, value,
             source: str = "manual", confidence: float | None = None,
-            *, commit: bool = True) -> None:
+            *, locked: bool | None = None, rule_id: str | None = None,
+            commit: bool = True) -> None:
     """Insert or replace the tag of one bookmark for one dimension.
 
     ``value`` may be a category name or a list of names (multi dims).  A
     ``None``/empty value deletes the tag (same as :func:`clear_tag`).
-    ``source`` is ``'ai'`` or ``'manual'``.
+    ``source`` is ``'manual'``, ``'rule'``, ``'ai'`` or ``'default'``.
+    ``locked=None`` means: manual values are locked, others are not.
     """
     stored = encode_value(value)
     if stored is None:
         clear_tag(db, bookmark_id, dim_key, commit=commit)
         return
-    db.execute(
-        """INSERT INTO tags(bookmark_id, dim_key, value, source, confidence, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(bookmark_id, dim_key) DO UPDATE SET
-             value=excluded.value, source=excluded.source,
-             confidence=excluded.confidence, updated_at=excluded.updated_at""",
-        (int(bookmark_id), dim_key, stored, source, confidence, now_iso()),
-    )
-    if commit:
-        db.commit()
+    if locked is None:
+        locked = source == "manual"
+    write_cell(db, bookmark_id, dim_key,
+               {"value": stored, "source": source, "locked": locked,
+                "rule_id": rule_id if source == "rule" else None, "confidence": confidence},
+               commit=commit)
+
+
+def set_locked(db, bookmark_id: int, dim_key: str, locked: bool, *, commit: bool = True) -> bool:
+    """Lock / unlock one existing cell (value and source unchanged)."""
+    old = read_cell(db, bookmark_id, dim_key)
+    if old is None or bool(old["locked"]) == bool(locked):
+        return False
+    return write_cell(db, bookmark_id, dim_key, {**old, "locked": bool(locked)}, commit=commit)
 
 
 def clear_tag(db: sqlite3.Connection, bookmark_id: int, dim_key: str,
               *, commit: bool = True) -> int:
     """Delete the tag of one bookmark for one dimension.  Returns rows deleted."""
-    cur = db.execute("DELETE FROM tags WHERE bookmark_id=? AND dim_key=?",
-                     (int(bookmark_id), dim_key))
-    if commit:
-        db.commit()
-    return cur.rowcount
+    return int(write_cell(db, bookmark_id, dim_key, None, commit=commit))
+
+
+def _rows(db, dim_key):
+    return db.execute("SELECT bookmark_id, value FROM tags WHERE dim_key=?", (dim_key,)).fetchall()
+
+
+def _update_value(db, bid, dim_key, new_value):
+    old = read_cell(db, bid, dim_key)
+    if old is None:
+        return
+    if new_value is None:
+        write_cell(db, bid, dim_key, None, commit=False)
+    else:
+        write_cell(db, bid, dim_key, {**old, "value": new_value}, commit=False)
 
 
 def rename_value(db: sqlite3.Connection, dim_key: str, old: str, new: str,
@@ -151,24 +223,22 @@ def rename_value(db: sqlite3.Connection, dim_key: str, old: str, new: str,
     """Rename category ``old`` to ``new`` in every tag of ``dim_key``.
 
     Handles plain values and values inside JSON lists (duplicates created by
-    the rename are collapsed).  Source/confidence are kept.  Returns the
+    the rename are collapsed).  Source/confidence/lock are kept.  Returns the
     number of tag rows changed.
     """
     if old == new:
         return 0
     changed = 0
-    ts = now_iso()
-    cur = db.execute("UPDATE tags SET value=?, updated_at=? WHERE dim_key=? AND value=?",
-                     (new, ts, dim_key, old))
-    changed += cur.rowcount
-    for bid, value in _list_rows(db, dim_key):
-        items = decode_value(value)
-        if old not in items:
-            continue
-        items = [new if v == old else v for v in items]
-        db.execute("UPDATE tags SET value=?, updated_at=? WHERE bookmark_id=? AND dim_key=?",
-                   (encode_value(items), ts, bid, dim_key))
-        changed += 1
+    for bid, value in _rows(db, dim_key):
+        if value == old:
+            _update_value(db, bid, dim_key, new)
+            changed += 1
+        elif is_list_value(value):
+            items = decode_value(value)
+            if old not in items:
+                continue
+            _update_value(db, bid, dim_key, encode_value([new if v == old else v for v in items]))
+            changed += 1
     if commit:
         db.commit()
     return changed
@@ -182,20 +252,17 @@ def clear_value(db: sqlite3.Connection, dim_key: str, value: str,
     removed; if the list becomes empty the row is deleted.  Returns the number
     of tag rows changed or deleted.
     """
-    changed = db.execute("DELETE FROM tags WHERE dim_key=? AND value=?",
-                         (dim_key, value)).rowcount
-    ts = now_iso()
-    for bid, stored in _list_rows(db, dim_key):
-        items = decode_value(stored)
-        if value not in items:
-            continue
-        remaining = encode_value([v for v in items if v != value])
-        if remaining is None:
-            db.execute("DELETE FROM tags WHERE bookmark_id=? AND dim_key=?", (bid, dim_key))
-        else:
-            db.execute("UPDATE tags SET value=?, updated_at=? WHERE bookmark_id=? AND dim_key=?",
-                       (remaining, ts, bid, dim_key))
-        changed += 1
+    changed = 0
+    for bid, stored in _rows(db, dim_key):
+        if stored == value:
+            _update_value(db, bid, dim_key, None)
+            changed += 1
+        elif is_list_value(stored):
+            items = decode_value(stored)
+            if value not in items:
+                continue
+            _update_value(db, bid, dim_key, encode_value([v for v in items if v != value]))
+            changed += 1
     if commit:
         db.commit()
     return changed
@@ -203,14 +270,9 @@ def clear_value(db: sqlite3.Connection, dim_key: str, value: str,
 
 def drop_dimension(db: sqlite3.Connection, dim_key: str, *, commit: bool = True) -> int:
     """Delete every tag of ``dim_key``.  Returns rows deleted."""
-    n = db.execute("DELETE FROM tags WHERE dim_key=?", (dim_key,)).rowcount
+    n = 0
+    for bid, _v in _rows(db, dim_key):
+        n += clear_tag(db, bid, dim_key, commit=False)
     if commit:
         db.commit()
     return n
-
-
-def _list_rows(db, dim_key):
-    rows = db.execute(
-        "SELECT bookmark_id, value FROM tags WHERE dim_key=? AND value LIKE '[%'",
-        (dim_key,)).fetchall()
-    return [(r[0], r[1]) for r in rows if is_list_value(r[1])]

@@ -415,7 +415,8 @@ def make_backup(db, schema) -> dict:
     for r in rows:
         r["tags"] = {k: {"value": (t["values"] if tagsvc.is_list_value(t["value"]) else t["value"]),
                          "source": t["source"], "confidence": t["confidence"],
-                         "updated_at": t["updated_at"]}
+                         "updated_at": t["updated_at"], "rule_id": t.get("rule_id"),
+                         "locked": bool(t.get("locked"))}
                      for k, t in tags.get(r["id"], {}).items()}
     return {"format": BACKUP_FORMAT, "version": 1, "exported_at": now_iso(),
             "schema": schema, "bookmarks": rows}
@@ -433,8 +434,8 @@ def restore_backup_replace(db, data, *, commit=True) -> dict:
     """Wipe bookmarks + tags and restore the backup verbatim (ids kept)."""
     validate_backup(data)
     try:
-        db.execute("DELETE FROM tags")
-        db.execute("DELETE FROM bookmarks")
+        from . import history   # logged: the wiped bookmarks can be restored from 變更紀錄
+        history.delete_all_bookmarks(db)
         nb = nt = 0
         for b in data["bookmarks"]:
             url = (b.get("url") or "").strip()
@@ -455,10 +456,13 @@ def restore_backup_replace(db, data, *, commit=True) -> dict:
                 stored = tagsvc.encode_value(t.get("value"))
                 if stored is None:
                     continue
+                src = t.get("source") or "manual"
+                locked = t.get("locked")
+                locked = (src == "manual") if locked is None else bool(locked)
                 db.execute("INSERT INTO tags(bookmark_id, dim_key, value, source, confidence, "
-                           "updated_at) VALUES (?,?,?,?,?,?)",
-                           (bid, key, stored, t.get("source") or "manual", t.get("confidence"),
-                            t.get("updated_at") or now_iso()))
+                           "updated_at, rule_id, locked) VALUES (?,?,?,?,?,?,?,?)",
+                           (bid, key, stored, src, t.get("confidence"),
+                            t.get("updated_at") or now_iso(), t.get("rule_id"), int(locked)))
                 nt += 1
         if commit:
             db.commit()
@@ -879,7 +883,8 @@ def run_reimport(db, schema, records, opts, apply=False, info=None, commit=True)
                 old = (cur_tags.get(bid) or {}).get(key) if not is_new else None
                 old_vals = old["values"] if old else []
                 if cell.get("from_backup"):
-                    src = cell.get("source") if cell.get("source") in ("ai", "manual") else "manual"
+                    src = cell.get("source") if cell.get("source") in ("ai", "manual", "rule", "default") \
+                        else "manual"
                     conf = _conf(cell.get("confidence"))
                 else:
                     src = source
@@ -895,7 +900,7 @@ def run_reimport(db, schema, records, opts, apply=False, info=None, commit=True)
                     action = "overwrite" if old else "add"
                 if old:
                     if policy == "fill_empty" or (policy == "keep_manual"
-                                                  and old["source"] == "manual"):
+                                                  and (old["source"] == "manual" or old.get("locked"))):
                         stats["skipped_policy"] += 1
                         continue
                 stats[{"add": "tags_added", "overwrite": "tags_overwritten",

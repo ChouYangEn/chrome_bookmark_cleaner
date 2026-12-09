@@ -20,9 +20,11 @@ CREATE TABLE IF NOT EXISTS tags (
     bookmark_id INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
     dim_key TEXT NOT NULL,
     value TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'manual',
+    source TEXT NOT NULL DEFAULT 'manual',   -- manual | rule | ai | default
     confidence REAL,
     updated_at TEXT NOT NULL,
+    rule_id TEXT,                            -- id(s) of the rule(s) that produced a source='rule' value
+    locked INTEGER NOT NULL DEFAULT 0,       -- 1 = user decision: normal runs never change this cell
     PRIMARY KEY (bookmark_id, dim_key)
 );
 CREATE INDEX IF NOT EXISTS idx_tags_dim ON tags(dim_key, value);
@@ -51,6 +53,30 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     ok INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_llm_calls_source ON llm_calls(source, id);
+-- Change history (see docs/HISTORY.md). One batch per user action / job / migration.
+CREATE TABLE IF NOT EXISTS change_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    actor TEXT NOT NULL,     -- manual|ai_job|rules|schema_apply|reimport|restore|delete|import|unlock|lock
+    title TEXT NOT NULL,
+    job_id TEXT,
+    count INTEGER NOT NULL DEFAULT 0,
+    note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_change_batches_job ON change_batches(job_id);
+CREATE TABLE IF NOT EXISTS change_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id INTEGER NOT NULL REFERENCES change_batches(id) ON DELETE CASCADE,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,      -- tag | bookmark | schema
+    bookmark_id INTEGER,     -- no FK: deleted bookmarks keep their history
+    dim_key TEXT,
+    old_value TEXT, old_source TEXT, old_locked INTEGER, old_rule_id TEXT, old_confidence REAL,
+    new_value TEXT, new_source TEXT, new_locked INTEGER, new_rule_id TEXT, new_confidence REAL,
+    reverted_by INTEGER      -- change_batches.id of the restore that undid this entry
+);
+CREATE INDEX IF NOT EXISTS idx_change_log_batch ON change_log(batch_id);
+CREATE INDEX IF NOT EXISTS idx_change_log_cell ON change_log(bookmark_id, dim_key);
 """
 
 # Columns added after the first release (ALTER TABLE on old databases).
@@ -61,13 +87,25 @@ _JOB_COLUMNS = {
 }
 
 
+_TAG_COLUMNS = {
+    "rule_id": "TEXT",
+    "locked": "INTEGER NOT NULL DEFAULT 0",
+}
+
+
+class Connection(sqlite3.Connection):
+    """sqlite3 connection that can carry the active change-history batch
+    (``history_batch``, see services/history.py)."""
+    history_batch = None
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 def connect(path: str) -> sqlite3.Connection:
     """Open a standalone connection (use in background threads)."""
-    conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+    conn = sqlite3.connect(path, timeout=30, check_same_thread=False, factory=Connection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
@@ -94,6 +132,13 @@ def init_db(path: str):
     for col, typ in _JOB_COLUMNS.items():
         if col not in have:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(tags)")}
+    for col, typ in _TAG_COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE tags ADD COLUMN {col} {typ}")
+            if col == "locked":
+                # manual edits are user decisions: they become locked cells
+                conn.execute("UPDATE tags SET locked=1 WHERE source='manual'")
     conn.commit()
     conn.close()
 

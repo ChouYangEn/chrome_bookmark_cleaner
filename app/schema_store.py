@@ -6,6 +6,8 @@ from pathlib import Path
 
 from flask import current_app
 
+from .services import rules
+
 _lock = threading.Lock()
 KEY_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -42,7 +44,19 @@ def validate_schema(schema: dict) -> dict:
         d.setdefault("description", "")
         d.setdefault("multi", False)
         d.setdefault("weight", 1.0)
-    schema.setdefault("version", 1)
+        # v2: per-column resolver pipeline + declarative rules (docs/RULES.md)
+        d.setdefault("type", "category")
+        if d["type"] != "category":
+            raise SchemaError(f"{key}: 目前只支援 type \"category\"")
+        d.setdefault("rules", [])
+        d.setdefault("rule_mode", "first")
+        d.setdefault("default", None)
+        d.setdefault("resolvers", ["rules", "ai"] if d.get("rules") else ["ai"])
+    try:
+        rules.validate_rules(schema)
+    except rules.RuleError as e:
+        raise SchemaError(str(e)) from e
+    schema["version"] = max(2, int(schema.get("version") or 1))
     return schema
 
 

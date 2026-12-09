@@ -15,7 +15,7 @@ from flask import (Blueprint, Response, current_app, flash, redirect, render_tem
 
 from ..db import get_db
 from ..schema_store import SchemaError, load_schema, save_schema, validate_schema
-from ..services import clustering
+from ..services import clustering, history
 from ..services import export_io as xio
 from .table import EMPTY_ACCOUNT, UNTAGGED, parse_params
 
@@ -174,7 +174,8 @@ def _process(raw, meta, apply=False, confirm_schema=False):
     if apply:
         try:
             if new_schema is not None:
-                save_schema(new_schema)
+                saved = save_schema(new_schema)
+                history.log_schema(db, current, saved)
             db.commit()
         except Exception:
             db.rollback()
@@ -331,8 +332,10 @@ def reimport_confirm():
         flash("找不到暫存的上傳檔（可能已過期或已匯入），請重新上傳。")
         return redirect(url_for("exporter.export_page") + "#reimport")
     try:
-        result = _process(raw, meta, apply=True,
-                          confirm_schema=request.form.get("confirm_schema") == "1")
+        with history.batch(get_db(), "reimport", f"回匯：{meta.get('filename') or '檔案'}"):
+            result = _process(raw, meta, apply=True,
+                              confirm_schema=request.form.get("confirm_schema") == "1")
+        get_db().commit()
     except (xio.ReimportError, SchemaError, ValueError) as e:
         flash(f"匯入失敗，未做任何變更：{e}")
         ctx = _page_context(request.args)

@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, render_template, request
 
 from ..db import get_db
 from ..schema_store import load_schema
+from ..services import history
 from ..services import tags as tagsvc
 
 bp = Blueprint("table", __name__)
@@ -18,6 +19,8 @@ SORT_COLUMNS = {"id": "b.id", "title": "b.title COLLATE NOCASE", "url": "b.url",
                 "added_at": "b.added_at"}
 UNTAGGED = "__none__"   # per-dimension filter value meaning "(未標記)"
 EMPTY_ACCOUNT = "__empty__"  # account filter value meaning "no account label"
+SOURCE_FILTERS = {"manual": "含手動標記", "rule": "含規則標記", "ai": "含 AI 標記",
+                  "default": "含預設值", "locked": "含鎖定格"}
 
 
 def _int(v, default):
@@ -42,7 +45,9 @@ def parse_params(args, schema) -> dict:
         v = args.get(f"f_{d['key']}")
         if v:
             dim_filters[d["key"]] = v
+    src = args.get("f_source")
     return {
+        "source": src if src in SOURCE_FILTERS else "",
         "q": (args.get("q") or "").strip(),
         # None/"" = all accounts; "__empty__" = bookmarks imported without account
         "account": ("" if args.get("account") == EMPTY_ACCOUNT else (args.get("account") or None)),
@@ -67,6 +72,11 @@ def query_bookmarks(db, p: dict) -> tuple[list[dict], int]:
     if p["folder"]:
         where.append("(b.folder = ? OR b.folder LIKE ?)")
         params += [p["folder"], p["folder"] + "/%"]
+    if p.get("source") == "locked":
+        where.append("EXISTS (SELECT 1 FROM tags t WHERE t.bookmark_id=b.id AND t.locked=1)")
+    elif p.get("source"):
+        where.append("EXISTS (SELECT 1 FROM tags t WHERE t.bookmark_id=b.id AND t.source=?)")
+        params.append(p["source"])
     for dim, val in p["dim_filters"].items():
         if val == UNTAGGED:
             where.append("NOT EXISTS (SELECT 1 FROM tags t WHERE t.bookmark_id=b.id AND t.dim_key=?)")
@@ -123,7 +133,7 @@ def index():
     grand_total = db.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0]
     return render_template("table.html", schema=schema, p=p, rows=rows, total=total,
                            pages=pages, accounts=accounts, folders=folders,
-                           has_time=has_time, page_sizes=PAGE_SIZES, UNTAGGED=UNTAGGED, EMPTY_ACCOUNT=EMPTY_ACCOUNT,
+                           has_time=has_time, page_sizes=PAGE_SIZES, SOURCE_FILTERS=SOURCE_FILTERS, UNTAGGED=UNTAGGED, EMPTY_ACCOUNT=EMPTY_ACCOUNT,
                            grand_total=grand_total, args=request.args,
                            url_with=lambda **kw: url_with(request.args, **kw))
 
@@ -164,7 +174,9 @@ def api_set_tag():
             return jsonify({"error": f"不是有效的分類：{', '.join(map(str, bad))}"}), 400
         if dim.get("multi") and not isinstance(value, list):
             value = [value]
-    tagsvc.set_tag(db, bid, dim_key, value, source="manual")
+    with history.batch(db, "manual", "手動修改", group_seconds=history.MANUAL_GROUP_SECONDS):
+        tagsvc.set_tag(db, bid, dim_key, value, source="manual", locked=True)
+    db.commit()
     return jsonify({"ok": True, "tag": tagsvc.get_tags(db, [bid]).get(bid, {}).get(dim_key)})
 
 
@@ -176,11 +188,33 @@ def api_delete():
     except (TypeError, ValueError):
         return jsonify({"error": "ids 無效"}), 400
     db = get_db()
-    n = 0
-    for i in range(0, len(ids), 500):
-        chunk = ids[i:i + 500]
-        ph = ",".join("?" * len(chunk))
-        db.execute(f"DELETE FROM tags WHERE bookmark_id IN ({ph})", chunk)
-        n += db.execute(f"DELETE FROM bookmarks WHERE id IN ({ph})", chunk).rowcount
+    with history.batch(db, "delete", f"刪除 {len(ids)} 筆書籤") as bid:
+        n = history.delete_bookmarks(db, ids)
     db.commit()
-    return jsonify({"deleted": n})
+    return jsonify({"deleted": n, "batch_id": bid if n else None})
+
+
+@bp.post("/api/table/lock")
+def api_lock():
+    """Lock / unlock cells: {bookmark_ids: [..] | bookmark_id, dim_key?: str|null (null = all
+    columns), locked: bool}.  Only existing cells change.  Returns {changed, batch_id}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        ids = data.get("bookmark_ids")
+        ids = [int(i) for i in ids] if ids else [int(data.get("bookmark_id"))]
+    except (TypeError, ValueError):
+        return jsonify({"error": "bookmark_ids 無效"}), 400
+    schema = load_schema()
+    keys = [d["key"] for d in schema.get("dimensions", [])]
+    dim_key = data.get("dim_key") or None
+    if dim_key and dim_key not in keys:
+        return jsonify({"error": f"未知的欄位 {dim_key}"}), 400
+    dims = [dim_key] if dim_key else keys
+    locked = bool(data.get("locked"))
+    db = get_db()
+    title = ("鎖定" if locked else "解除鎖定") + f" {len(ids)} 筆" + (f"（{dim_key}）" if dim_key else "（全部欄位）")
+    with history.batch(db, "lock" if locked else "unlock", title) as bid:
+        n = sum(tagsvc.set_locked(db, i, k, locked, commit=False) for i in ids for k in dims)
+    db.commit()
+    cell = tagsvc.get_tags(db, [ids[0]]).get(ids[0], {}).get(dim_key) if len(ids) == 1 and dim_key else None
+    return jsonify({"changed": n, "batch_id": bid if n else None, "tag": cell})

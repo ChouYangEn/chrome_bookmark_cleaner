@@ -7,7 +7,7 @@ from flask import Blueprint, Response, current_app, jsonify, render_template, re
 from ..db import get_db
 from ..llm import sources as llm_sources
 from ..schema_store import SchemaError, load_schema, save_schema, validate_schema
-from ..services import job_runner, llm_settings, tags
+from ..services import history, job_runner, llm_settings, tags
 from ..services.schema_diff import apply_actions, diff_schema, strip_renames
 
 bp = Blueprint("schema", __name__)
@@ -94,9 +94,13 @@ def apply():
     if not isinstance(actions, list):
         return jsonify(error="actions 必須是陣列"), 400
     db = get_db()
+    old = load_schema()
+    title = data.get("title") or "儲存標籤定義"
     try:
-        result = apply_actions(db, actions, commit=False)
-        saved = save_schema(strip_renames(new))
+        with history.batch(db, "schema_apply", _apply_title(title, actions)):
+            result = apply_actions(db, actions, commit=False)
+            saved = save_schema(strip_renames(new))
+            history.log_schema(db, old, saved)
         db.commit()
     except (ValueError, SchemaError) as e:
         db.rollback()
@@ -108,11 +112,30 @@ def apply():
     jobs = []
     for dim in result["rerun"]:
         if dim in keys:
+            res = result.get("rerun_resolvers", {}).get(dim)
             jid = job_runner.start_classify_job(
                 current_app._get_current_object(), dim_key=dim, only_missing=False,
+                resolvers=res, title=("套用規則 " + dim) if res and "ai" not in res else None,
                 run_sync=bool(current_app.config.get("JOBS_RUN_SYNC")))
-            jobs.append({"dim": dim, "job_id": jid})
+            item = {"dim": dim, "job_id": jid, "resolvers": res}
+            if res and "ai" not in res:   # ran inline: report the result now
+                j = job_runner.get_job(db, jid)
+                item.update(status=j["status"], done=j["done"], total=j["total"],
+                            batch=history.batch_for_job(db, jid))
+            jobs.append(item)
     return jsonify(ok=True, schema=saved, result=result, jobs=jobs)
+
+
+def _apply_title(title, actions):
+    parts = []
+    for a in actions or []:
+        if a.get("type") == "rename":
+            parts.append(f"標籤改名：{a.get('old')} → {a.get('new')}")
+        elif a.get("type") == "clear_value":
+            parts.append(f"清除標籤：{a.get('value')}")
+        elif a.get("type") == "drop_dim":
+            parts.append(f"刪除欄位資料：{a.get('dim')}")
+    return "；".join([title] + parts[:3]) + ("…" if len(parts) > 3 else "")
 
 
 @bp.get("/api/schema/download")

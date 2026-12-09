@@ -41,7 +41,20 @@
     current = await api("/api/schema");
     setTA(current);
     renderForm(current);
+    renderRules(current);
     await renderSummary();
+    const qs = new URLSearchParams(location.search);
+    const hid = qs.get("from_history");
+    if (hid) {
+      try {
+        const snap = await api(`/api/history/schema/${encodeURIComponent(hid)}`);
+        const which = qs.get("which") === "new" ? "new" : "old";
+        const s = snap[which];
+        if (!s) throw new Error("這個版本沒有內容");
+        setTA(s); renderForm(s); renderRules(s);
+        msg(`已載入 ${snap.ts.replace("T", " ").slice(0, 19)} ${which === "old" ? "修改前" : "修改後"}的標籤定義版本。檢查後按「儲存」，會照常比對差異並逐項詢問。`);
+      } catch (e) { msg("無法載入歷史版本：" + e.message, false); }
+    }
   }
 
   // ------------------------------------------------------------ form editor
@@ -82,6 +95,7 @@
     // keep unknown fields of the dimension
     card._extra = Object.fromEntries(Object.entries(d).filter(([k]) =>
       !["key", "question", "description", "multi", "weight", "categories"].includes(k)));
+    card._origKey = d.key || "";
     card.addEventListener("input", formToJSON);
     card.addEventListener("change", formToJSON);
     return card;
@@ -91,6 +105,7 @@
     let base = {};
     try { base = parseTA(); } catch (e) { base = { version: (current && current.version) || 1 }; }
     const dims = [];
+    const baseDims = base.dimensions || [];
     document.querySelectorAll("#form-editor .dim-card").forEach((card) => {
       const cats = [];
       card.querySelectorAll("tbody tr").forEach((tr) => {
@@ -103,7 +118,11 @@
         cats.push(c);
       });
       const w = parseFloat(card.querySelector(".d-weight").value);
-      dims.push(Object.assign({}, card._extra, {
+      // non-form fields (rules, resolvers, default…) come fresh from the JSON: the rule editor may have changed them
+      const prev = baseDims.find((x) => x.key && x.key === card._origKey);
+      const fresh = prev ? Object.fromEntries(Object.entries(prev).filter(([k]) =>
+        !["key", "question", "description", "multi", "weight", "categories"].includes(k))) : card._extra;
+      dims.push(Object.assign({}, fresh, {
         key: card.querySelector(".d-key").value.trim(),
         question: card.querySelector(".d-question").value.trim(),
         description: card.querySelector(".d-description").value.trim(),
@@ -111,9 +130,198 @@
         weight: isNaN(w) ? 1.0 : w,
         categories: cats,
       }));
+      card._origKey = card.querySelector(".d-key").value.trim();
     });
     base.dimensions = dims;
     setTA(base);
+  }
+
+  // ------------------------------------------------------------ rules editor (per column)
+  function describe(c) {
+    if (!c || typeof c !== "object") return "?";
+    if (Array.isArray(c.all)) return "（" + c.all.map(describe).join(" 且 ") + "）";
+    if (Array.isArray(c.any)) return "（" + c.any.map(describe).join(" 或 ") + "）";
+    if (c.not) return "非 " + describe(c.not);
+    const v = Array.isArray(c.value) ? c.value.join("、") : (c.value ?? "");
+    return `${c.field} ${c.op} ${v}${c.case ? "（分大小寫）" : ""}`.trim();
+  }
+  function actionText(t) {
+    if (!t) return "?";
+    if (t.set !== undefined) return `設為「${t.set}」`;
+    if (Array.isArray(t.add)) return `加上「${t.add.join("、")}」`;
+    return "?";
+  }
+  function effResolvers(d) {
+    return Array.isArray(d.resolvers) && d.resolvers.length ? d.resolvers : ((d.rules || []).length ? ["rules", "ai"] : ["ai"]);
+  }
+  // write one column's field back into the main JSON textarea (the source of truth)
+  function updateDim(key, mutate) {
+    let s;
+    try { s = parseTA(); } catch (e) { msg(e.message, false); return null; }
+    const d = (s.dimensions || []).find((x) => x.key === key);
+    if (!d) return null;
+    mutate(d);
+    setTA(s);
+    return d;
+  }
+
+  function renderRules(schema) {
+    const box = $("#rules-editor");
+    box.innerHTML = "";
+    (schema.dimensions || []).forEach((d) => { if (d.key) box.appendChild(ruleCard(d)); });
+  }
+
+  function ruleCard(d) {
+    const key = d.key;
+    const cats = (d.categories || []).map((c) => c.name).filter(Boolean);
+    const list = el("tbody");
+    const hitsById = {};
+    const pipe = el("span", { class: "row gap-sm pipeline" });
+    const note = el("div", { class: "small rules-note" });
+    const ta2 = el("textarea", { class: "rules-json mono", spellcheck: "false", rows: 8, "aria-label": `欄位 ${key} 的規則 JSON` });
+    const result = el("div", { class: "rules-result" });
+    let rules = Array.isArray(d.rules) ? d.rules : [];
+    ta2.value = JSON.stringify(rules, null, 2);
+
+    function drawPipe(dim) {
+      pipe.innerHTML = "";
+      const label = { rules: "規則", ai: "AI" };
+      effResolvers(dim).forEach((r, i) => {
+        if (i) pipe.appendChild(el("span", { class: "muted" }, "→"));
+        pipe.appendChild(el("span", { class: "badge no-icon " + (r === "rules" ? "badge-rule" : "badge-ai") }, label[r] || r));
+      });
+      if (dim.default) { pipe.appendChild(el("span", { class: "muted" }, "→")); pipe.appendChild(el("span", { class: "badge" }, `預設：${dim.default}`)); }
+    }
+    function drawList() {
+      list.innerHTML = "";
+      if (!rules.length) {
+        list.appendChild(el("tr", {}, el("td", { colspan: 6, class: "muted" }, "還沒有規則。在下方 JSON 貼上或按「插入範例」。")));
+        return;
+      }
+      rules.forEach((r, i) => {
+        const chk = el("input", { type: "checkbox", checked: r.enabled !== false, title: "啟用 / 停用",
+          onchange: () => { rules[i].enabled = chk.checked; syncFromList(); } });
+        const hits = hitsById[r.id];
+        list.appendChild(el("tr", { class: r.enabled === false ? "muted" : "" },
+          el("td", {}, chk),
+          el("td", { class: "mono nowrap" }, String(r.id ?? "")),
+          el("td", {}, r.name || ""),
+          el("td", { class: "cond" }, describe(r.when)),
+          el("td", { class: "nowrap" }, actionText(r.then), r.stop === false ? el("span", { class: "muted small" }, "（繼續）") : null),
+          el("td", { class: "num" }, hits === undefined ? "—" : String(hits))));
+      });
+    }
+    function syncFromList() {
+      ta2.value = JSON.stringify(rules, null, 2);
+      writeBack();
+      drawList();
+    }
+    function writeBack() {
+      const dim = updateDim(key, (x) => {
+        const had = (x.rules || []).length;
+        x.rules = rules;
+        const res = effResolvers(x);
+        if (rules.length && !had && !res.includes("rules")) {
+          x.resolvers = ["rules", ...res];
+          note.textContent = "已自動把「規則」加到此欄位的 resolvers 最前面。";
+        }
+      });
+      if (dim) drawPipe(dim);
+    }
+    ta2.addEventListener("input", () => {
+      try {
+        const v = JSON.parse(ta2.value);
+        if (!Array.isArray(v)) throw new Error("規則 JSON 必須是陣列 [ … ]");
+        rules = v;
+        ta2.classList.remove("invalid");
+        note.textContent = "";
+        writeBack();
+        drawList();
+      } catch (e) {
+        ta2.classList.add("invalid");
+        note.textContent = "JSON 尚未完成：" + e.message;
+      }
+    });
+
+    const modeSel = el("select", { class: "rule-mode", title: "rule_mode", onchange: () => updateDim(key, (x) => { x.rule_mode = modeSel.value; }) },
+      el("option", { value: "first" }, "first：第一條符合的規則決定"),
+      el("option", { value: "all" }, "all：所有符合的規則都套用"));
+    modeSel.value = d.rule_mode || "first";
+    const defSel = el("select", { class: "rule-default", onchange: () => {
+      const dim = updateDim(key, (x) => { x.default = defSel.value || null; });
+      if (dim) drawPipe(dim);
+    } }, el("option", { value: "" }, "（無預設值）"), cats.map((c) => el("option", { value: c }, c)));
+    defSel.value = d.default || "";
+
+    async function test() {
+      if (ta2.classList.contains("invalid")) { msg("規則 JSON 有錯誤，請先修正", false); return; }
+      let s;
+      try { s = parseTA(); } catch (e) { msg(e.message, false); return; }
+      result.innerHTML = "";
+      result.appendChild(el("p", { class: "muted small" }, "測試中…"));
+      try {
+        const r = await api("/api/rules/preview", { method: "POST", body: { dim_key: key, rules, rule_mode: modeSel.value, schema: s } });
+        Object.keys(hitsById).forEach((k) => delete hitsById[k]);
+        Object.assign(hitsById, r.by_rule || {});
+        drawList();
+        result.innerHTML = "";
+        result.appendChild(el("div", { class: "row gap-lg preview-stats" },
+          el("span", {}, "符合 ", el("b", {}, String(r.matched)), ` / ${r.total} 筆`),
+          el("span", {}, "會變更 ", el("b", {}, String(r.would_change))),
+          el("span", {}, "🔒 已鎖定不會更動 ", el("b", {}, String(r.blocked_by_lock))),
+          r.cleared ? el("span", {}, "規則不再符合、會清空 ", el("b", {}, String(r.cleared))) : null));
+        if (r.samples.length) {
+          result.appendChild(el("div", { class: "table-wrap preview-wrap" }, el("table", { class: "data-table" },
+            el("thead", {}, el("tr", {}, el("th", {}, "#"), el("th", {}, "書籤"), el("th", {}, "目前"), el("th", {}, "套用後"), el("th", {}, "規則"))),
+            el("tbody", {}, r.samples.map((x) => el("tr", {},
+              el("td", { class: "num" }, String(x.id)),
+              el("td", { class: "truncate sample-title", title: x.url }, x.title),
+              el("td", {}, x.old ? el("span", { class: "chip " + (x.old_source || "") }, x.old) : el("span", { class: "muted" }, "—")),
+              el("td", {}, x.new ? el("span", { class: "chip rule" }, x.new) : el("span", { class: "muted" }, "（清空）")),
+              el("td", { class: "mono small" }, x.rule_id || "")))))));
+          if (r.would_change > r.samples.length) result.appendChild(el("p", { class: "muted small" }, `只列出前 ${r.samples.length} 筆。`));
+        } else {
+          result.appendChild(el("p", { class: "muted small" }, "沒有任何書籤會因此改變。"));
+        }
+      } catch (e) {
+        result.innerHTML = "";
+        result.appendChild(el("div", { class: "alert alert-danger" }, el("div", { class: "alert-body" }, "規則有誤：" + e.message)));
+      }
+    }
+    let jsonBox = null;
+    function insertExample() {
+      if (jsonBox) jsonBox.open = true;
+      const n = rules.length + 1;
+      const ex = { id: `r${n}`, name: "範例：GitHub", enabled: true,
+        when: { field: "host", op: "domain_is", value: "github.com" },
+        then: d.multi ? { add: [cats[0] || ""] } : { set: cats[0] || "" } };
+      while (rules.some((r) => r.id === ex.id)) ex.id += "_";
+      rules = rules.concat([ex]);
+      syncFromList();
+    }
+
+    drawPipe(d);
+    drawList();
+    return el("section", { class: "card rule-card", "data-dim": key },
+      el("div", { class: "row rule-card-head" },
+        el("h4", { class: "card-title", style: "margin:0" }, d.question || key, " ", el("span", { class: "badge mono" }, key), d.multi ? el("span", { class: "badge" }, "可複選") : null),
+        el("span", { class: "spacer" }),
+        el("span", { class: "muted small" }, "流程"), pipe),
+      el("div", { class: "row rule-opts" },
+        el("label", { class: "field" }, "規則模式", modeSel),
+        el("label", { class: "field" }, "預設值（都沒決定時）", defSel)),
+      el("table", { class: "data-table rules-table" },
+        el("thead", {}, el("tr", {}, el("th", {}, "啟用"), el("th", {}, "id"), el("th", {}, "名稱"), el("th", {}, "條件"), el("th", {}, "動作"), el("th", { class: "num" }, "命中"))),
+        list),
+      jsonBox = el("details", { class: "rules-json-box" },
+        el("summary", {}, "編輯規則 JSON"),
+        ta2),
+      note,
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "btn-primary btn-test-rules", onclick: test }, "測試規則"),
+        el("button", { type: "button", onclick: insertExample }, "插入範例"),
+        el("span", { class: "muted small" }, "測試不會寫入資料；按頁面上方「儲存」才生效。")),
+      result);
   }
 
   // ------------------------------------------------------------ summary
@@ -169,8 +377,8 @@
   }
 
   async function runDim(d, onlyMissing) {
-    const q = onlyMissing ? `對欄位「${d.question}」中尚未分類的書籤執行 AI 分類？`
-                          : `重新執行欄位「${d.question}」的 AI 分類？（手動標記的資料不會被覆蓋）`;
+    const q = onlyMissing ? `對欄位「${d.question}」中尚未分類的書籤執行分類（規則 → AI）？`
+                          : `重新執行欄位「${d.question}」（規則 → AI）？（已鎖定的格子，例如手動標記，不會被覆蓋）`;
     if (!confirm(q)) return;
     try {
       const r = await api("/api/jobs/classify", { method: "POST", body: { dim_key: d.key, only_missing: onlyMissing } });
@@ -193,7 +401,7 @@
     return d ? d.question : key;
   }
 
-  function buildActions(diff, newSchema) {
+  async function buildActions(diff, newSchema) {
     const actions = [];
     const rerun = new Set();
     for (const [dim, c] of Object.entries(diff.categories || {})) {
@@ -225,6 +433,21 @@
       if (confirm(`新欄位『${qOf(newSchema, dim)}』，是否立即執行 AI 分類？`)) rerun.add(dim);
     }
     rerun.forEach((dim) => actions.push({ type: "rerun", dim }));
+    // rules / default changed: apply rules only (no LLM, runs at once)
+    const ruleDims = new Set([...(diff.rules_changed || []), ...(diff.default_changed || []), ...(diff.resolvers_changed || [])]);
+    for (const dim of ruleDims) {
+      if (rerun.has(dim)) continue; // a full rerun runs the rules first anyway
+      const nd = (newSchema.dimensions || []).find((x) => x.key === dim);
+      if (!nd) continue;
+      let n = "?", m = "?";
+      try {
+        const p = await api("/api/rules/preview", { method: "POST", body: { dim_key: dim, schema: newSchema } });
+        n = p.would_change + p.blocked_by_lock; m = p.blocked_by_lock;
+        if (!p.would_change && !p.matched && !(nd.default)) continue;
+      } catch (e) { /* the apply call will report invalid rules */ }
+      if (confirm(`欄位『${nd.question || dim}』的規則已變更，將影響 ${n} 筆（其中 ${m} 筆已鎖定，不會更動）。是否立即套用規則？`))
+        actions.push({ type: "rerun", dim, resolvers: ["rules"] });
+    }
     return actions;
   }
 
@@ -233,16 +456,26 @@
     try { s = parseTA(); } catch (e) { msg(e.message, false); return; }
     try {
       const diff = await api("/api/schema/diff", { method: "POST", body: { new_schema: s } });
-      const actions = buildActions(diff, s);
+      const actions = await buildActions(diff, s);
       const r = await api("/api/schema/apply", { method: "POST", body: { new_schema: s, actions } });
       current = r.schema;
       setTA(current);
       renderForm(current);
+      renderRules(current);
       const res = r.result;
+      const inline = r.jobs.filter((j) => j.status);
+      const queued = r.jobs.filter((j) => !j.status);
       msg(`已儲存 ✓ 改名 ${res.renamed} 筆、清除 ${res.cleared} 筆、刪除欄位資料 ${res.dropped} 筆` +
-          (r.jobs.length ? `，已啟動 ${r.jobs.length} 個 AI 分類工作` : ""));
+          inline.map((j) => `；已套用「${qOf(current, j.dim)}」的規則（${j.batch ? j.batch.count + " 格變更" : "沒有變更"}）`).join("") +
+          (queued.length ? `，已啟動 ${queued.length} 個 AI 分類工作` : ""));
+      const links = inline.filter((j) => j.batch);
+      if (links.length) {
+        const m = $("#msg");
+        m.appendChild(document.createTextNode(" "));
+        links.forEach((j) => m.appendChild(el("a", { href: `/history?batch=${j.batch.id}`, class: "btn btn-sm btn-ghost" }, "查看這次的變更 / 還原")));
+      }
       await renderSummary();
-      r.jobs.forEach((j) => watchJob(j.job_id, `AI 分類：${qOf(current, j.dim)}`));
+      queued.forEach((j) => watchJob(j.job_id, `AI 分類：${qOf(current, j.dim)}`));
     } catch (e) { msg("儲存失敗：" + e.message, false); }
   }
 
@@ -251,8 +484,8 @@
   $("#btn-save").addEventListener("click", save);
   $("#btn-format").addEventListener("click", () => { try { setTA(parseTA()); msg(""); } catch (e) { msg(e.message, false); } });
   $("#btn-reload").addEventListener("click", () => { if (confirm("放棄未儲存的修改並重新載入？")) load().then(() => msg("已重新載入")); });
-  $("#btn-form-from-json").addEventListener("click", () => { try { renderForm(parseTA()); msg(""); } catch (e) { msg(e.message, false); } });
-  ta.addEventListener("change", () => { try { renderForm(parseTA()); } catch (e) { /* keep form; user still typing */ } });
+  $("#btn-form-from-json").addEventListener("click", () => { try { const s = parseTA(); renderForm(s); renderRules(s); msg(""); } catch (e) { msg(e.message, false); } });
+  ta.addEventListener("change", () => { try { const s = parseTA(); renderForm(s); renderRules(s); } catch (e) { /* keep form; user still typing */ } });
   $("#btn-add-dim").addEventListener("click", () => {
     const card = dimCard({ key: "", question: "", description: "", multi: false, weight: 1.0,
                            categories: [{ name: "", criteria: "" }] });
@@ -266,7 +499,7 @@
     rd.onload = () => {
       try {
         const s = JSON.parse(rd.result);
-        setTA(s); renderForm(s);
+        setTA(s); renderForm(s); renderRules(s);
         msg("已載入檔案，請檢查後按「儲存」。");
       } catch (e) { msg("檔案不是有效的 JSON：" + e.message, false); }
       ev.target.value = "";

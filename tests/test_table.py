@@ -63,7 +63,7 @@ def test_set_tag_and_dim_filter(loaded):
     assert loaded.get("/api/table?f_topic=程式開發").get_json()["total"] == 1
     assert loaded.get("/api/table?f_topic=__none__").get_json()["total"] == 9
     html = loaded.get("/?f_topic=程式開發").get_data(as_text=True)
-    assert 'class="tag-cell manual"' in html
+    assert 'class="tag-cell manual locked"' in html
     # invalid category / dim / bookmark
     assert loaded.post("/api/table/tag", json={"bookmark_id": gh, "dim_key": "topic",
                                                "value": "不存在"}).status_code == 400
@@ -113,6 +113,6 @@ def test_delete(loaded):
     victims = [ids["https://github.com/"], ids["http://example.com/"]]
     loaded.post("/api/table/tag", json={"bookmark_id": victims[0], "dim_key": "topic", "value": "設計"})
     r = loaded.post("/api/table/delete", json={"ids": victims})
-    assert r.get_json() == {"deleted": 2}
+    assert r.get_json()["deleted"] == 2
     assert loaded.get("/api/table").get_json()["total"] == 8
     assert loaded.post("/api/table/delete", json={"ids": ["x"]}).status_code == 400
